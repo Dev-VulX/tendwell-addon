@@ -62,6 +62,18 @@ local BUFF_SLOTS = {
           defaults = { WARRIOR = "might", ROGUE = "might", HUNTER = "might", SHAMAN = "wisdom",
                        PALADIN = "wisdom", DRUID = "wisdom", MAGE = "wisdom", PRIEST = "wisdom", WARLOCK = "wisdom" },
           tank = "class" },
+        { id = "aura", label = "Aura", kind = "self", default = "devotion", mine = true, anyChoice = true,
+          help = "Reminds you when no aura of yours is up. Switch auras whenever you like: any of them counts. Uses the next one you know if your pick isn't learned yet.",
+          choices = {
+            { id = "devotion",      name = "Devotion",          single = "Devotion Aura" },
+            { id = "retribution",   name = "Retribution",       single = "Retribution Aura" },
+            { id = "concentration", name = "Concentration",     single = "Concentration Aura" },
+            { id = "sanctity",      name = "Sanctity",          single = "Sanctity Aura" },
+            { id = "shadow",        name = "Shadow Resistance", single = "Shadow Resistance Aura" },
+            { id = "frost",         name = "Frost Resistance",  single = "Frost Resistance Aura" },
+            { id = "fire",          name = "Fire Resistance",   single = "Fire Resistance Aura" },
+            { id = "crusader",      name = "Crusader",          single = "Crusader Aura" },
+          } },
         { id = "rfury", label = "Righteous Fury", kind = "self", default = "none",
           help = "Turn on when you tank.",
           choices = { { id = "on", name = "Righteous Fury", single = "Righteous Fury" } } },
@@ -1294,7 +1306,12 @@ local function NeedsFor(unit)
                     end
                 else
                     local filter = slot.mine and "HELPFUL|PLAYER" or "HELPFUL"
-                    local l = AuraLeft(unit, ch.aura and { ch.aura } or { ch.single, ch.group }, filter)
+                    local names = ch.aura and { ch.aura } or { ch.single, ch.group }
+                    if slot.anyChoice then
+                        names = {}
+                        for _, c in ipairs(slot.choices) do names[#names + 1] = c.aura or c.single end
+                    end
+                    local l = AuraLeft(unit, names, filter)
                     if not l then status = "missing" elseif l <= db.warnSeconds then status, left = "low", l end
                     if status then
                         if ch.item then
