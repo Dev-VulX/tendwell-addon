@@ -63,7 +63,7 @@ local BUFF_SLOTS = {
                        PALADIN = "wisdom", DRUID = "wisdom", MAGE = "wisdom", PRIEST = "wisdom", WARLOCK = "wisdom" },
           tank = "class" },
         { id = "aura", label = "Aura", kind = "self", default = "devotion", mine = true, anyChoice = true,
-          help = "Reminds you when no aura of yours is up. Switch auras whenever you like: any of them counts. Uses the next one you know if your pick isn't learned yet.",
+          help = "Reminds you when no aura of yours is up. Any aura counts, but if another paladin already runs one, PartyWatch picks a different one for you, since auras don't stack. Uses the next one you know if your pick isn't learned yet.",
           choices = {
             { id = "devotion",      name = "Devotion",          single = "Devotion Aura" },
             { id = "retribution",   name = "Retribution",       single = "Retribution Aura" },
@@ -1282,13 +1282,58 @@ end
 
 -- What one person still needs from your class's buffs.
 -- Returns a list of { status = "missing"|"low", left, label, icon, action }
+-- Auras another paladin is already running on you: { [choiceId] = "Name" }.
+-- Paladin auras don't stack, so these are the ones not worth running yourself.
+local function AurasOthersRun(slot)
+    local taken = {}
+    for _, c in ipairs(slot.choices) do
+        local n = c.aura or c.single
+        local aura = n and FindAuraByName("player", n, "HELPFUL")
+        if aura and not FindAuraByName("player", n, "HELPFUL|PLAYER") then
+            local src = safe(aura.sourceUnit)
+            local who = src and UnitName(src)
+            taken[c.id] = (type(who) == "string" and who) or "another paladin"
+        end
+    end
+    return taken
+end
+
+-- Like Resolve, but skips auras someone else already covers
+local function ResolveFree(slot, pickId, cls, taken)
+    if not pickId or pickId == "none" then return nil end
+    local function ok(c) return c and ChoiceKnown(c) and not Blocked(slot, cls, c.id) and not taken[c.id] end
+    local ch = ChoiceById(slot, pickId)
+    if ok(ch) then return ch end
+    for _, other in ipairs(slot.choices) do
+        if ok(other) then return other end
+    end
+end
+
+local auraNotice
 local function NeedsFor(unit)
     local out = {}
     local isMe = UnitIsUnit(unit, "player")
     local cls = ClassOf(unit)
     for _, slot in ipairs(BUFF_SLOTS[MyClass()] or {}) do
         if slot.kind == "unit" or isMe then
-            local ch = Resolve(slot, (PickFor(slot, unit)), cls)
+            local ch, taken
+            if slot.anyChoice then
+                taken = AurasOthersRun(slot)
+                ch = ResolveFree(slot, (PickFor(slot, unit)), cls, taken)
+                -- Tell me when another paladin starts running an aura, so I don't double up
+                auraNotice = auraNotice or {}
+                for _, c in ipairs(slot.choices) do
+                    local who = taken[c.id]
+                    if who and auraNotice[c.id] ~= who then
+                        local msg = who .. " is running " .. c.single .. ". Pick a different aura."
+                        if ch then msg = who .. " is running " .. c.single .. ". Run " .. ch.single .. " instead." end
+                        Print(msg); ScreenText(msg, 1, 0.82, 0); Ping("buff")
+                    end
+                    auraNotice[c.id] = who
+                end
+            else
+                ch = Resolve(slot, (PickFor(slot, unit)), cls)
+            end
             if ch then
                 local status, left, action
                 if slot.kind == "weapon" then
@@ -1308,8 +1353,11 @@ local function NeedsFor(unit)
                     local filter = slot.mine and "HELPFUL|PLAYER" or "HELPFUL"
                     local names = ch.aura and { ch.aura } or { ch.single, ch.group }
                     if slot.anyChoice then
+                        -- Any aura of yours counts, unless another paladin runs the same one
                         names = {}
-                        for _, c in ipairs(slot.choices) do names[#names + 1] = c.aura or c.single end
+                        for _, c in ipairs(slot.choices) do
+                            if not taken[c.id] then names[#names + 1] = c.aura or c.single end
+                        end
                     end
                     local l = AuraLeft(unit, names, filter)
                     if not l then status = "missing" elseif l <= db.warnSeconds then status, left = "low", l end

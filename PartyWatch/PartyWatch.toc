@@ -2,7 +2,7 @@
 ## Title: PartyWatch
 ## Notes: HealBot-style help on Blizzard's own party and raid frames: curable debuffs, aggro, HoT timers, range, missing buffs, deaths, drag an item to trade.
 ## Author: Dave
-## Version: 1.9.0
+## Version: 1.9.1
 ## IconTexture: Interface\Icons\Spell_Holy_HolyBolt
 ## AddonCompartmentFunc: PartyWatch_OnAddonCompartmentClick
 ## SavedVariables: PartyWatchDB
