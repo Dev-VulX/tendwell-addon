@@ -1,12 +1,12 @@
-# PartyWatch
+# Tendwell
 
 Healing help for World of Warcraft: Forever that keeps Blizzard's own party, raid and target frames exactly as they are.
 
 ## Install
 
-Unzip `PartyWatch.zip` straight into `World of Warcraft\_forever_\Interface\AddOns`. You should end up with `AddOns\PartyWatch\PartyWatch.toc`.
+Unzip `Tendwell.zip` straight into `World of Warcraft\_forever_\Interface\AddOns`. You should end up with `AddOns\Tendwell\Tendwell.toc`.
 
-Or add this repo to WowUp: `https://github.com/Dev-VulX/partywatch-addon`
+Or add this repo to WowUp: `https://github.com/Dev-VulX/tendwell-addon`
 
 ## What it does
 
@@ -16,7 +16,7 @@ Or add this repo to WowUp: `https://github.com/Dev-VulX/partywatch-addon`
 - **Your heal-over-time icons** with countdown sweeps.
 - **Aggro warnings:** when a mob comes off the tank onto someone else, or onto you when you're healing.
 - **Smart buffing out of combat:** one button (or one key) casts whatever is missing next: rez, then missing buffs, then ones about to run out. Every class's buffs are built in with sensible defaults per class.
-- **Change buffs on the fly:** right-click any portrait > PartyWatch buffs, for just that person or their whole class.
+- **Change buffs on the fly:** right-click any portrait > Tendwell buffs, for just that person or their whole class.
 - **Drag an item onto a portrait** to open a trade window.
 - **Blizzard built-ins:** turns on the game's own spoken party health alerts and raid frame helpers, without the chatty extras.
 
@@ -24,4 +24,4 @@ Healing clicks come from the game's own Click Casting.
 
 ## Settings
 
-Click the minimap button or type `/pw`. Everything is set from the settings pages: Home, Frames, Alerts, Blizzard and Buffs. Type `/pw test` to preview everything, or `/pw version` to check which version you have.
+Click the minimap button or type `/tw`. Everything is set from the settings pages: Home, Frames, Alerts, Blizzard and Buffs. Type `/tw test` to preview everything, or `/tw version` to check which version you have.

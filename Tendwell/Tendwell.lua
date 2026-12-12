@@ -1,4 +1,4 @@
--- PartyWatch 1.8
+-- Tendwell 1.8
 -- Keeps Blizzard's own party and raid frames exactly as they are and adds:
 --   * a pulsing glow around a portrait when that person has a debuff YOU can cure
 --   * a red flash when someone other than the tank pulls a mob onto themselves
@@ -10,8 +10,8 @@
 -- Healing clicks come from the game's own Click Casting, which already works on these frames.
 
 local ADDON = ...
-BINDING_HEADER_PARTYWATCH = "PartyWatch"
-_G["BINDING_NAME_CLICK PartyWatchBuffButton:LeftButton"] = "Cast next missing buff"
+BINDING_HEADER_TENDWELL = "Tendwell"
+_G["BINDING_NAME_CLICK TendwellBuffButton:LeftButton"] = "Cast next missing buff"
 local PW = CreateFrame("Frame")
 local UI = {} -- settings screen and tooltip state
 local db
@@ -63,7 +63,7 @@ local BUFF_SLOTS = {
                        PALADIN = "wisdom", DRUID = "wisdom", MAGE = "wisdom", PRIEST = "wisdom", WARLOCK = "wisdom" },
           tank = "class" },
         { id = "aura", label = "Aura", kind = "self", default = "devotion", mine = true, anyChoice = true,
-          help = "Reminds you when no aura of yours is up. Any aura counts, but if another paladin already runs one, PartyWatch picks a different one for you, since auras don't stack. Uses the next one you know if your pick isn't learned yet.",
+          help = "Reminds you when no aura of yours is up. Any aura counts, but if another paladin already runs one, Tendwell picks a different one for you, since auras don't stack. Uses the next one you know if your pick isn't learned yet.",
           choices = {
             { id = "devotion",      name = "Devotion",          single = "Devotion Aura" },
             { id = "retribution",   name = "Retribution",       single = "Retribution Aura" },
@@ -238,7 +238,7 @@ local DEFAULTS = {
     hots = true,          -- your heal-over-time icons on portraits
     deaths = true,        -- dead-member reminder after combat
     cureTip = true,       -- hover a glowing portrait to see which click cures it
-    minimap = true,       -- PartyWatch button on the minimap
+    minimap = true,       -- Tendwell button on the minimap
     lowHealth = true,     -- red ring when someone drops below lowHealthPct
     lowHealthPct = 35,
     speakPartyPct = 40,   -- Blizzard's spoken party health alert level
@@ -287,13 +287,13 @@ end
 local function try(fn, ...)
     local ok, err = pcall(fn, ...)
     if not ok and db and db.debug then
-        DEFAULT_CHAT_FRAME:AddMessage("|cffff5555PartyWatch error|r: " .. tostring(err))
+        DEFAULT_CHAT_FRAME:AddMessage("|cffff5555Tendwell error|r: " .. tostring(err))
     end
     return ok
 end
 
 local function Print(msg)
-    DEFAULT_CHAT_FRAME:AddMessage("|cff33ff99PartyWatch|r: " .. msg)
+    DEFAULT_CHAT_FRAME:AddMessage("|cff33ff99Tendwell|r: " .. msg)
 end
 
 local lastSound = {}
@@ -592,7 +592,7 @@ end
 
 ---------------------------------------------------------------------------
 -- Blizzard built-ins: game options that do part of the job natively (and work
--- in combat). The game's own settings are the source of truth; PartyWatch just
+-- in combat). The game's own settings are the source of truth; Tendwell just
 -- flips them, and turns them on once with healer-friendly values.
 ---------------------------------------------------------------------------
 local function CV(name) return GetCVar and GetCVar(name) end
@@ -640,14 +640,14 @@ local BUILTINS = {
           else SetCV("CAADebuffSelfAlert", 0); MaybeDisableCAA() end
       end },
     { id = "speakAggro", group = "speak", label = "Say when you pull aggro",
-      desc = "Blizzard's version. It needs \"Say target name\" on to work, so it also reads mob names constantly. PartyWatch's own aggro warning (Frames page) does this without the names.",
+      desc = "Blizzard's version. It needs \"Say target name\" on to work, so it also reads mob names constantly. Tendwell's own aggro warning (Frames page) does this without the names.",
       get = function() return CAAOn() and CVNum("CAASayIfTargeted") == 1 end,
       set = function(on)
           if on then EnableCAA(); SetCV("CAASayIfTargeted", 1)
           else SetCV("CAASayIfTargeted", 0); MaybeDisableCAA() end
       end },
     { id = "raidDispel", group = "raid", label = "Highlight debuffs you can cure",
-      desc = "Blizzard's own animated border on raid frames. PartyWatch stops drawing its rings there.",
+      desc = "Blizzard's own animated border on raid frames. Tendwell stops drawing its rings there.",
       get = function() return CVNum("raidFramesDispelIndicatorType") == 1 end,
       set = function(on)
           SetCV("raidFramesDispelIndicatorType", on and 1 or 0)
@@ -675,14 +675,14 @@ UI.BUILTINS = BUILTINS
 local function RaidDispelByGame() return CVNum("raidFramesDispelIndicatorType") == 1 end
 
 -- First run: switch on the healer-friendly set once. After that the game's
--- settings are left alone unless you change them from PartyWatch.
+-- settings are left alone unless you change them from Tendwell.
 local function ApplyBuiltinDefaults()
     if db.builtinsApplied or InCombatLockdown() then return end
     for _, b in ipairs(BUILTINS) do
         if b.id ~= "raidOnlyDispel" and b.id ~= "speakAggro" then pcall(b.set, true) end
     end
     db.builtinsApplied = true
-    Print("turned on Blizzard's spoken party health alerts and raid frame helpers - see PartyWatch > Blizzard to change them")
+    Print("turned on Blizzard's spoken party health alerts and raid frame helpers - see Tendwell > Blizzard to change them")
 end
 
 ---------------------------------------------------------------------------
@@ -1689,7 +1689,7 @@ end
 function UI.OpenPersonMenu(owner, unit)
     if not (MenuUtil and MenuUtil.CreateContextMenu) or not unit or not UnitExists(unit) then return end
     MenuUtil.CreateContextMenu(owner, function(_, root)
-        root:CreateTitle("PartyWatch: " .. (safe(UnitName(unit)) or "?"))
+        root:CreateTitle("Tendwell: " .. (safe(UnitName(unit)) or "?"))
         if not UI.FillPersonMenu(root, unit) then
             root:CreateTitle("No buffs to choose for this character")
         end
@@ -1707,7 +1707,7 @@ function UI.HookUnitMenus()
             for _, slot in ipairs(BUFF_SLOTS[MyClass()] or {}) do if slot.kind == "unit" then has = true end end
             if not has then return end
             root:CreateDivider()
-            local sub = root:CreateButton("|cff33ff99PartyWatch|r buffs")
+            local sub = root:CreateButton("|cff33ff99Tendwell|r buffs")
             try(UI.FillPersonMenu, sub, unit)
         end)
     end
@@ -1846,8 +1846,8 @@ end
 PW:SetScript("OnEvent", function(self, event, arg1, ...)
     if event == "ADDON_LOADED" then
         if arg1 ~= ADDON then return end
-        PartyWatchDB = PartyWatchDB or {}
-        db = PartyWatchDB
+        TendwellDB = TendwellDB or {}
+        db = TendwellDB
         for k, v in pairs(DEFAULTS) do
             if db[k] == nil then db[k] = v end
         end
@@ -1994,7 +1994,7 @@ function UI.AddCureTip(frame)
 end
 
 ---------------------------------------------------------------------------
--- Settings screen (Options > AddOns > PartyWatch)
+-- Settings screen (Options > AddOns > Tendwell)
 ---------------------------------------------------------------------------
 local AddGroup, RunTest -- defined further down
 
@@ -2177,9 +2177,9 @@ function UI.BuildSettings()
     -----------------------------------------------------------------------
     -- Home
     -----------------------------------------------------------------------
-    local home = NewPage("PartyWatch")
+    local home = NewPage("Tendwell")
     UI.panel = home
-    PageHeader("PartyWatch  |cff888888" .. version .. "|r",
+    PageHeader("Tendwell  |cff888888" .. version .. "|r",
         "Healing help on Blizzard's own party, raid and target frames.")
 
     local y = Section("Getting started", -80)
@@ -2187,7 +2187,7 @@ function UI.BuildSettings()
         { "1", "Put your heals and cures on mouse clicks", "Click Casting", function() UI.OpenClickCasting() end },
         { "2", "Pick a key for the buff button", "Key Bindings", function()
             if SettingsPanel and SettingsPanel.keybindingsCategory then OpenCat(SettingsPanel.keybindingsCategory) end
-            Print("look under AddOns > PartyWatch > Cast next missing buff") end },
+            Print("look under AddOns > Tendwell > Cast next missing buff") end },
         { "3", "Check who gets which buff", "Buffs page", function() OpenCat(UI.buffCategory) end },
         { "4", "See it all in action", "Run the test", function() RunTest() end },
     }
@@ -2202,11 +2202,11 @@ function UI.BuildSettings()
 
     y = Section("Good to know", y - 14)
     for _, line in ipairs({
-        "|cffffd100Right-click any portrait|r  >  PartyWatch buffs  to change what someone gets, just them or their whole class.",
+        "|cffffd100Right-click any portrait|r  >  Tendwell buffs  to change what someone gets, just them or their whole class.",
         "|cffffd100The buff button|r (or your key) casts whatever is missing next. Out of combat only.",
         "|cffffd100Badges|r on portraits: left-click to fix that person, right-click to change their buff.",
         "|cffffd100Hover a glowing portrait|r to see which of your clicks cures it.",
-        "|cffffd100Type /pw|r to open these settings, |cffffd100/pw test|r to preview everything.",
+        "|cffffd100Type /tw|r to open these settings, |cffffd100/tw test|r to preview everything.",
     }) do
         local t = Text("GameFontHighlight", line, "TOPLEFT", L + 8, y)
         t:SetWidth(W - 10)
@@ -2225,16 +2225,16 @@ function UI.BuildSettings()
     footRule:SetPoint("BOTTOMLEFT", L, 34)
     local foot = home:CreateFontString(nil, "ARTWORK", "GameFontNormal")
     foot:SetPoint("BOTTOMLEFT", L, 14)
-    foot:SetText("PartyWatch version |cffffffff" .. (version ~= "" and version or "?") .. "|r")
+    foot:SetText("Tendwell version |cffffffff" .. (version ~= "" and version or "?") .. "|r")
     local footHint = home:CreateFontString(nil, "ARTWORK", "GameFontDisableSmall")
     footHint:SetPoint("BOTTOMRIGHT", -L, 15)
-    footHint:SetText("Type /pw version any time to check")
+    footHint:SetText("Type /tw version any time to check")
 
     -----------------------------------------------------------------------
     -- Frames
     -----------------------------------------------------------------------
-    local framesPage = NewPage("Frames", "PartyWatch")
-    PageHeader("Frames", "What PartyWatch adds to the portraits. Everything stays Blizzard's own look.")
+    local framesPage = NewPage("Frames", "Tendwell")
+    PageHeader("Frames", "What Tendwell adds to the portraits. Everything stays Blizzard's own look.")
     y = Section("Debuffs", -80)
     y = Option("debuffGlow", "Glow on debuffs you can cure",
         "A pulsing ring around the portrait: blue magic, purple curse, green poison, brown disease. Works in combat.", y)
@@ -2261,8 +2261,8 @@ function UI.BuildSettings()
     -----------------------------------------------------------------------
     -- Alerts
     -----------------------------------------------------------------------
-    local alertsPage = NewPage("Alerts", "PartyWatch")
-    PageHeader("Alerts", "How PartyWatch gets your attention. In combat the game hides debuffs from add-ons, so these sounds only play out of combat. For spoken alerts in combat, see the Blizzard page.")
+    local alertsPage = NewPage("Alerts", "Tendwell")
+    PageHeader("Alerts", "How Tendwell gets your attention. In combat the game hides debuffs from add-ons, so these sounds only play out of combat. For spoken alerts in combat, see the Blizzard page.")
     y = Section("How you're told", -96)
     y = Option("sound", "Sounds", "Horn = someone needs a cure.  Chime = rebuff or rez.  Sting = aggro.", y)
     y = Option("screen", "Warnings on screen", "Big text in the middle of the screen, like a raid warning.", y)
@@ -2273,7 +2273,7 @@ function UI.BuildSettings()
     y = Option("manaChat", "Low mana after combat", "A chat line listing who is below your low mana level, so you know when to drink.", y)
     y = Option("rezAnnounce", "Announce your rezzes", "Tells your group \"Resurrecting Teren\" so two healers don't rez the same person.", y)
     y = Option("auraCheck", "Paladin aura check", "Paladins: when another paladin joins your group, a small window offers one click to see which aura they run, then one click to run a different one.", y)
-    y = Option("aggroReport", "Aggro test report", "After each fight, says whether the game let PartyWatch read aggro. Turn off once you know.", y)
+    y = Option("aggroReport", "Aggro test report", "After each fight, says whether the game let Tendwell read aggro. Turn off once you know.", y)
 
     y = Section("Buff timing", y - 8)
     local wy = y
@@ -2285,7 +2285,7 @@ function UI.BuildSettings()
     -----------------------------------------------------------------------
     -- Blizzard built-ins
     -----------------------------------------------------------------------
-    local blizzPage = NewPage("Blizzard", "PartyWatch")
+    local blizzPage = NewPage("Blizzard", "Tendwell")
     PageHeader("Blizzard built-ins", "The game can do some of this itself, and it works in combat. These change the game's own settings.")
 
     local function BuiltinOption(b, y)
@@ -2339,7 +2339,7 @@ function UI.BuildSettings()
     -----------------------------------------------------------------------
     -- Buffs (scrolls)
     -----------------------------------------------------------------------
-    local buffPage = NewPage("Buffs", "PartyWatch")
+    local buffPage = NewPage("Buffs", "Tendwell")
     PageHeader("Buffs", "Who gets which buff. Left-click a box to change it, right-click to go back.")
     local scroll = CreateFrame("ScrollFrame", nil, buffPage, "UIPanelScrollFrameTemplate")
     scroll:SetPoint("TOPLEFT", 0, -70)
@@ -2461,7 +2461,7 @@ function UI.BuildSettings()
     shared:SetWidth(W + 40)
     cur = shared
     local sy = Section("People with their own pick", 0)
-    local nobody = Text("GameFontHighlightSmall", "Nobody yet. Right-click someone's portrait > PartyWatch buffs to give just them something different.", "TOPLEFT", L + 8, sy)
+    local nobody = Text("GameFontHighlightSmall", "Nobody yet. Right-click someone's portrait > Tendwell buffs to give just them something different.", "TOPLEFT", L + 8, sy)
     nobody:SetWidth(W - 20)
     nobody:SetTextColor(0.7, 0.7, 0.7)
     local personRows = {}
@@ -2605,7 +2605,7 @@ function UI.BuildSettings()
     end
 
     if Settings and Settings.RegisterCanvasLayoutCategory then
-        local category = Settings.RegisterCanvasLayoutCategory(home, "PartyWatch")
+        local category = Settings.RegisterCanvasLayoutCategory(home, "Tendwell")
         if Settings.RegisterCanvasLayoutSubcategory then
             Settings.RegisterCanvasLayoutSubcategory(category, framesPage, "Frames")
             Settings.RegisterCanvasLayoutSubcategory(category, alertsPage, "Alerts")
@@ -2633,7 +2633,7 @@ end
 
 function UI.BuildMinimapButton()
     if UI.minimapButton or not Minimap then return end
-    local btn = CreateFrame("Button", "PartyWatchMinimapButton", Minimap)
+    local btn = CreateFrame("Button", "TendwellMinimapButton", Minimap)
     btn:SetSize(31, 31)
     btn:SetFrameStrata("MEDIUM")
     btn:SetFrameLevel(8)
@@ -2687,7 +2687,7 @@ function UI.BuildMinimapButton()
     btn:SetScript("OnEnter", function(self)
         GameTooltip:SetOwner(self, "ANCHOR_LEFT")
         local v = (C_AddOns and C_AddOns.GetAddOnMetadata and C_AddOns.GetAddOnMetadata(ADDON, "Version")) or ""
-        GameTooltip:AddDoubleLine("PartyWatch", v, 1, 0.82, 0, 0.6, 0.6, 0.6)
+        GameTooltip:AddDoubleLine("Tendwell", v, 1, 0.82, 0, 0.6, 0.6, 0.6)
         GameTooltip:AddLine("Left-click: settings", 1, 1, 1)
         GameTooltip:AddLine("Right-click: test", 1, 1, 1)
         GameTooltip:AddLine("Drag: move this button", 1, 1, 1)
@@ -2708,11 +2708,11 @@ end
 
 ---------------------------------------------------------------------------
 -- Buff button: casts the next missing buff (out of combat). Bind a key to it in
--- Options > Keybindings > AddOns > PartyWatch.
+-- Options > Keybindings > AddOns > Tendwell.
 ---------------------------------------------------------------------------
 function UI.BuildBuffButton()
     if UI.buffButton or InCombatLockdown() then return end
-    local b = CreateFrame("Button", "PartyWatchBuffButton", UIParent, "SecureActionButtonTemplate")
+    local b = CreateFrame("Button", "TendwellBuffButton", UIParent, "SecureActionButtonTemplate")
     b:SetSize(36, 36)
     b:SetFrameStrata("MEDIUM")
     b:SetMovable(true)
@@ -2762,7 +2762,7 @@ function UI.BuildBuffButton()
             if a.more > 0 then GameTooltip:AddLine(a.more .. " more after this", 1, 0.82, 0) end
         end
         GameTooltip:AddLine(" ")
-        GameTooltip:AddLine("Click, or press your PartyWatch key", 0.6, 0.6, 0.6)
+        GameTooltip:AddLine("Click, or press your Tendwell key", 0.6, 0.6, 0.6)
         GameTooltip:AddLine("Right-click to change this person's buff", 0.6, 0.6, 0.6)
         GameTooltip:AddLine("Shift-drag to move", 0.6, 0.6, 0.6)
         GameTooltip:Show()
@@ -2810,7 +2810,7 @@ local seenPaladins = {}
 
 function UI.BuildAuraCheck()
     if UI.auraCheck or InCombatLockdown() then return end
-    local f = CreateFrame("Frame", "PartyWatchAuraCheck", UIParent, "BackdropTemplate")
+    local f = CreateFrame("Frame", "TendwellAuraCheck", UIParent, "BackdropTemplate")
     f:SetSize(300, 112)
     f:SetFrameStrata("DIALOG")
     f:SetClampedToScreen(true)
@@ -2847,7 +2847,7 @@ function UI.BuildAuraCheck()
     f.text:SetJustifyV("TOP")
     f.text:SetHeight(36)
 
-    local b = CreateFrame("Button", "PartyWatchAuraCheckButton", f, "SecureActionButtonTemplate,UIPanelButtonTemplate")
+    local b = CreateFrame("Button", "TendwellAuraCheckButton", f, "SecureActionButtonTemplate,UIPanelButtonTemplate")
     b:SetSize(200, 24)
     b:SetPoint("BOTTOM", 0, 14)
     b:RegisterForClicks("LeftButtonUp")
@@ -2951,7 +2951,7 @@ end
 
 -- Also listed in the game's AddOns menu on the minimap (the little compartment button),
 -- so settings can still be reached when the minimap button is turned off.
-function PartyWatch_OnAddonCompartmentClick(_, button)
+function Tendwell_OnAddonCompartmentClick(_, button)
     if button == "RightButton" then RunTest() else UI.OpenSettings() end
 end
 
@@ -2991,7 +2991,7 @@ function UI.OpenSettings()
 end
 
 ---------------------------------------------------------------------------
--- Slash commands: /pw
+-- Slash commands: /tw
 ---------------------------------------------------------------------------
 local function OnOff(v) return v and "|cff00ff00on|r" or "|cffff0000off|r" end
 
@@ -3003,20 +3003,20 @@ local TOGGLES = {
 }
 
 local function ShowHelp()
-    Print("commands (or type /pw for the settings screen):")
-    Print("/pw list - buffs being watched")
-    Print("/pw add Name, Other Name - watch a buff (any one of the names counts)")
-    Print("/pw addmine Name - watch a buff that only counts if you cast it")
-    Print("/pw addself Name - watch a buff that only goes on you")
-    Print("/pw remove 2 - stop watching group 2 from the list")
-    Print("/pw warn 60 - seconds of warning before a buff runs out")
-    Print("/pw tank Name - who the tank is, if roles aren't set (/pw tank me, /pw tank clear)")
-    Print("/pw aggrotest - after each fight, report whether aggro could be read")
-    Print("/pw chat | screen | sound | glow | badges | trade | aggro | range | hots | deaths | curetip | minimap | buffbutton | badgeclick - toggle each")
-    Print("/pw test - preview everything on your frames for 6 seconds")
-    Print("/pw version - which version you have")
-    Print("/pw click - open Click Casting")
-    Print("/pw reset - put your class's buffs back to smart defaults")
+    Print("commands (or type /tw for the settings screen):")
+    Print("/tw list - buffs being watched")
+    Print("/tw add Name, Other Name - watch a buff (any one of the names counts)")
+    Print("/tw addmine Name - watch a buff that only counts if you cast it")
+    Print("/tw addself Name - watch a buff that only goes on you")
+    Print("/tw remove 2 - stop watching group 2 from the list")
+    Print("/tw warn 60 - seconds of warning before a buff runs out")
+    Print("/tw tank Name - who the tank is, if roles aren't set (/tw tank me, /tw tank clear)")
+    Print("/tw aggrotest - after each fight, report whether aggro could be read")
+    Print("/tw chat | screen | sound | glow | badges | trade | aggro | range | hots | deaths | curetip | minimap | buffbutton | badgeclick - toggle each")
+    Print("/tw test - preview everything on your frames for 6 seconds")
+    Print("/tw version - which version you have")
+    Print("/tw click - open Click Casting")
+    Print("/tw reset - put your class's buffs back to smart defaults")
 end
 
 function AddGroup(rest, flag)
@@ -3025,7 +3025,7 @@ function AddGroup(rest, flag)
         local name = strtrim(piece)
         if name ~= "" then group[#group + 1] = name end
     end
-    if #group == 0 then Print("give a buff name, e.g. /pw add Blessing of Might") return end
+    if #group == 0 then Print("give a buff name, e.g. /tw add Blessing of Might") return end
     if flag then group[flag] = true end
     table.insert(db.buffs, group)
     Print("now watching: " .. table.concat(group, " / ") .. (flag and (" (" .. flag .. ")") or ""))
@@ -3054,7 +3054,7 @@ function RunTest()
             end
         end
     end
-    ScreenText("PartyWatch test: Cure: You", 0.2, 0.6, 1)
+    ScreenText("Tendwell test: Cure: You", 0.2, 0.6, 1)
     Ping("debuff")
     C_Timer.After(2, function() lastSound.buff = nil; Ping("buff") end)
     C_Timer.After(4, function() lastSound.aggro = nil; Ping("aggro") end)
@@ -3072,14 +3072,14 @@ function RunTest()
     end)
 end
 
-SLASH_PARTYWATCH1 = "/pw"
-SLASH_PARTYWATCH2 = "/partywatch"
-SlashCmdList.PARTYWATCH = function(msg)
+SLASH_TENDWELL1 = "/tw"
+SLASH_TENDWELL2 = "/tendwell"
+SlashCmdList.TENDWELL = function(msg)
     local cmd, rest = strtrim(msg or ""):match("^(%S*)%s*(.-)$")
     cmd = (cmd or ""):lower()
 
     if cmd == "list" then
-        if #db.buffs == 0 then Print("no buffs watched. /pw add Name") return end
+        if #db.buffs == 0 then Print("no buffs watched. /tw add Name") return end
         for i, g in ipairs(db.buffs) do
             local tags = (g.mine and " [mine]" or "") .. (g.self and " [self]" or "")
             local known = false
@@ -3097,7 +3097,7 @@ SlashCmdList.PARTYWATCH = function(msg)
             wipe(buffState)
             RefreshAll()
         else
-            Print("use /pw list to see the numbers")
+            Print("use /tw list to see the numbers")
         end
     elseif cmd == "warn" then
         local n = tonumber(rest)
@@ -3116,7 +3116,7 @@ SlashCmdList.PARTYWATCH = function(msg)
         db.aggroReport = not db.aggroReport
         Print("aggro report after each fight " .. OnOff(db.aggroReport))
         if db.aggroReport and not KnownTank() then
-            Print("no tank known yet - set roles in the group or use /pw tank Name")
+            Print("no tank known yet - set roles in the group or use /tw tank Name")
         end
     elseif cmd == "debug" then
         db.debug = not db.debug; Print("debug " .. OnOff(db.debug))
