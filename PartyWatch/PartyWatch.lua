@@ -1,0 +1,2898 @@
+-- PartyWatch 1.8
+-- Keeps Blizzard's own party and raid frames exactly as they are and adds:
+--   * a pulsing glow around a portrait when that person has a debuff YOU can cure
+--   * a red flash when someone other than the tank pulls a mob onto themselves
+--   * small icons with countdown swipes for your heal-over-time spells
+--   * party portraits fade when that person is out of healing range
+--   * a badge when one of your buffs is missing / expiring, or when someone is dead
+--   * chat lines, on-screen warnings and a different sound for each kind of alert
+--   * drag an item from your bags onto a portrait to open a trade window
+-- Healing clicks come from the game's own Click Casting, which already works on these frames.
+
+local ADDON = ...
+BINDING_HEADER_PARTYWATCH = "PartyWatch"
+_G["BINDING_NAME_CLICK PartyWatchBuffButton:LeftButton"] = "Cast next missing buff"
+local PW = CreateFrame("Frame")
+local UI = {} -- settings screen and tooltip state
+local db
+
+---------------------------------------------------------------------------
+-- Settings
+---------------------------------------------------------------------------
+-- Every buff each class can keep up, with smart defaults for who gets what.
+-- (WoW Forever: Light, Salvation and Sanctuary blessings were removed;
+--  every paladin learns Kings at 20; every priest learns Divine Spirit at 30.)
+--
+-- kind = "unit"   cast on group members; each class can get a different pick
+--        "self"   only on you
+--        "weapon" a weapon enchant on your main hand (16) or off hand (17)
+-- choices: what can be cast. "single" is the one-target version, "group" the
+--          party/class-wide version (used when "Use group versions" is on).
+-- mine = true: only counts if YOU cast it (one blessing per paladin per person)
+-- block: picks that make no sense for a class (no Wisdom on a warrior)
+-- defaults: per receiving class; "none" = don't buff that class
+-- tank: what the tank gets ("class" = same as their class)
+---------------------------------------------------------------------------
+local CLASS_ORDER = { "WARRIOR", "ROGUE", "HUNTER", "SHAMAN", "PALADIN", "DRUID", "MAGE", "PRIEST", "WARLOCK" }
+local MELEE   = { WARRIOR = true, ROGUE = true }
+local CASTERS = { MAGE = true, PRIEST = true, WARLOCK = true }
+
+local function PerClass(fn)
+    local t = {}
+    for _, c in ipairs(CLASS_ORDER) do t[c] = fn(c) end
+    return t
+end
+local ALL_ON   = PerClass(function() return "on" end)
+local ALL_OFF  = PerClass(function() return "none" end)
+local MANA_ON  = PerClass(function(c) return MELEE[c] and "none" or "on" end)
+-- Spirit only matters to healers and casters
+local SPIRIT_ON = PerClass(function(c) return (MELEE[c] or c == "HUNTER") and "none" or "on" end)
+
+local BUFF_SLOTS = {
+    PALADIN = {
+        { id = "blessing", label = "Blessing", kind = "unit", mine = true,
+          help = "Warriors and rogues never get Wisdom; mages, priests and warlocks never get Might. Hunters, shamans, paladins and druids can have either.",
+          choices = {
+            { id = "might",  name = "Might",  single = "Blessing of Might",  group = "Greater Blessing of Might" },
+            { id = "wisdom", name = "Wisdom", single = "Blessing of Wisdom", group = "Greater Blessing of Wisdom" },
+            { id = "kings",  name = "Kings",  single = "Blessing of Kings",  group = "Greater Blessing of Kings" },
+          },
+          block = { WARRIOR = { wisdom = true }, ROGUE = { wisdom = true },
+                    MAGE = { might = true }, PRIEST = { might = true }, WARLOCK = { might = true } },
+          defaults = { WARRIOR = "might", ROGUE = "might", HUNTER = "might", SHAMAN = "wisdom",
+                       PALADIN = "wisdom", DRUID = "wisdom", MAGE = "wisdom", PRIEST = "wisdom", WARLOCK = "wisdom" },
+          tank = "class" },
+        { id = "rfury", label = "Righteous Fury", kind = "self", default = "none",
+          help = "Turn on when you tank.",
+          choices = { { id = "on", name = "Righteous Fury", single = "Righteous Fury" } } },
+    },
+    PRIEST = {
+        { id = "fort", label = "Fortitude", kind = "unit", defaults = ALL_ON, tank = "class",
+          choices = { { id = "on", name = "Fortitude", single = "Power Word: Fortitude", group = "Prayer of Fortitude" } } },
+        { id = "spirit", label = "Divine Spirit", kind = "unit", defaults = SPIRIT_ON, tank = "class",
+          help = "Spirit only helps mana regen, so warriors, rogues and hunters are off by default.",
+          choices = { { id = "on", name = "Divine Spirit", single = "Divine Spirit", group = "Prayer of Spirit" } } },
+        { id = "shadowprot", label = "Shadow Protection", kind = "unit", defaults = ALL_OFF, tank = "class",
+          help = "Situational: turn on for shadow-heavy fights.",
+          choices = { { id = "on", name = "Shadow Protection", single = "Shadow Protection", group = "Prayer of Shadow Protection" } } },
+        { id = "fearward", label = "Fear Ward", kind = "unit", defaults = ALL_OFF, tank = "on",
+          help = "On the tank by default.",
+          choices = { { id = "on", name = "Fear Ward", single = "Fear Ward" } } },
+        { id = "innerfire", label = "Inner Fire", kind = "self", default = "on",
+          choices = { { id = "on", name = "Inner Fire", single = "Inner Fire" } } },
+    },
+    MAGE = {
+        { id = "int", label = "Arcane Intellect", kind = "unit", defaults = MANA_ON, tank = "class",
+          help = "Everyone with mana. Warriors and rogues are off by default.",
+          choices = { { id = "on", name = "Arcane Intellect", single = "Arcane Intellect", group = "Arcane Brilliance" } } },
+        { id = "magic", label = "Amplify / Dampen Magic", kind = "unit", mine = true, defaults = ALL_OFF, tank = "class",
+          help = "Amplify = more healing taken, Dampen = less magic damage taken. Off by default.",
+          choices = {
+            { id = "amplify", name = "Amplify Magic", single = "Amplify Magic" },
+            { id = "dampen",  name = "Dampen Magic",  single = "Dampen Magic" },
+          } },
+        { id = "armor", label = "Armor", kind = "self", default = "ice",
+          help = "Uses the next one you know if your pick isn't learned yet.",
+          choices = {
+            { id = "ice",   name = "Ice Armor",   single = "Ice Armor" },
+            { id = "frost", name = "Frost Armor", single = "Frost Armor" },
+            { id = "mage",  name = "Mage Armor",  single = "Mage Armor" },
+          } },
+    },
+    DRUID = {
+        { id = "mark", label = "Mark of the Wild", kind = "unit", defaults = ALL_ON, tank = "class",
+          choices = { { id = "on", name = "Mark of the Wild", single = "Mark of the Wild", group = "Gift of the Wild" } } },
+        { id = "thorns", label = "Thorns", kind = "unit", defaults = ALL_OFF, tank = "on",
+          help = "On the tank by default.",
+          choices = { { id = "on", name = "Thorns", single = "Thorns" } } },
+        { id = "omen", label = "Omen of Clarity", kind = "self", default = "on",
+          choices = { { id = "on", name = "Omen of Clarity", single = "Omen of Clarity" } } },
+    },
+    WARLOCK = {
+        { id = "armor", label = "Armor", kind = "self", default = "demonarmor",
+          help = "Uses Demon Skin until you learn Demon Armor.",
+          choices = {
+            { id = "demonarmor", name = "Demon Armor", single = "Demon Armor" },
+            { id = "demonskin",  name = "Demon Skin",  single = "Demon Skin" },
+          } },
+        { id = "soulstone", label = "Soulstone", kind = "unit", mine = true, defaults = ALL_OFF, tank = "class", healer = "on",
+          help = "Uses the best Soulstone in your bags. On the healer by default.",
+          choices = { { id = "on", name = "Soulstone", item = "Soulstone", match = "suffix", aura = "Soulstone Resurrection" } } },
+        { id = "breath", label = "Unending Breath", kind = "unit", defaults = ALL_OFF, tank = "class",
+          help = "For underwater areas. Off by default.",
+          choices = { { id = "on", name = "Unending Breath", single = "Unending Breath" } } },
+    },
+    WARRIOR = {
+        { id = "shout", label = "Battle Shout", kind = "self", default = "on",
+          help = "Needs rage, so it only lights up when you can cast it.",
+          choices = { { id = "on", name = "Battle Shout", single = "Battle Shout" } } },
+        { id = "cshout", label = "Commanding Shout", kind = "self", default = "none",
+          help = "Extra health for the group. Off by default; turn on when you tank.",
+          choices = { { id = "on", name = "Commanding Shout", single = "Commanding Shout" } } },
+    },
+    HUNTER = {
+        { id = "trueshot", label = "Trueshot Aura", kind = "self", default = "on",
+          choices = { { id = "on", name = "Trueshot Aura", single = "Trueshot Aura" } } },
+        { id = "aspect", label = "Aspect", kind = "self", default = "none",
+          help = "Off by default since you swap aspects a lot.",
+          choices = {
+            { id = "hawk",    name = "Aspect of the Hawk",    single = "Aspect of the Hawk" },
+            { id = "monkey",  name = "Aspect of the Monkey",  single = "Aspect of the Monkey" },
+            { id = "cheetah", name = "Aspect of the Cheetah", single = "Aspect of the Cheetah" },
+            { id = "wild",    name = "Aspect of the Wild",    single = "Aspect of the Wild" },
+          } },
+    },
+    SHAMAN = {
+        { id = "lshield", label = "Shield", kind = "self", default = "lightning",
+          help = "Lightning Shield for damage, Water Shield for mana (healing).",
+          choices = {
+            { id = "lightning", name = "Lightning Shield", single = "Lightning Shield" },
+            { id = "water",     name = "Water Shield",     single = "Water Shield" },
+          } },
+        { id = "earthshield", label = "Earth Shield", kind = "unit", mine = true, defaults = ALL_OFF, tank = "on", healer = "class",
+          help = "One target at a time. On the tank by default.",
+          choices = { { id = "on", name = "Earth Shield", single = "Earth Shield" } } },
+        { id = "imbue", label = "Weapon imbue", kind = "weapon", slot = 16, default = "windfury",
+          help = "Uses the next one you know if your pick isn't learned yet.",
+          choices = {
+            { id = "windfury",    name = "Windfury Weapon",    single = "Windfury Weapon" },
+            { id = "rockbiter",   name = "Rockbiter Weapon",   single = "Rockbiter Weapon" },
+            { id = "flametongue", name = "Flametongue Weapon", single = "Flametongue Weapon" },
+            { id = "frostbrand",  name = "Frostbrand Weapon",  single = "Frostbrand Weapon" },
+          } },
+    },
+    ROGUE = {
+        { id = "mhpoison", label = "Main hand poison", kind = "weapon", slot = 16, default = "instant",
+          help = "Uses the best rank in your bags.",
+          choices = {
+            { id = "instant",   name = "Instant Poison",      item = "Instant Poison" },
+            { id = "deadly",    name = "Deadly Poison",       item = "Deadly Poison" },
+            { id = "crippling", name = "Crippling Poison",    item = "Crippling Poison" },
+            { id = "mind",      name = "Mind-numbing Poison", item = "Mind-numbing Poison" },
+            { id = "wound",     name = "Wound Poison",        item = "Wound Poison" },
+          } },
+        { id = "ohpoison", label = "Off hand poison", kind = "weapon", slot = 17, default = "deadly",
+          help = "Uses the best rank in your bags.",
+          choices = {
+            { id = "deadly",    name = "Deadly Poison",       item = "Deadly Poison" },
+            { id = "instant",   name = "Instant Poison",      item = "Instant Poison" },
+            { id = "crippling", name = "Crippling Poison",    item = "Crippling Poison" },
+            { id = "mind",      name = "Mind-numbing Poison", item = "Mind-numbing Poison" },
+            { id = "wound",     name = "Wound Poison",        item = "Wound Poison" },
+          } },
+    },
+}
+for cls, slots in pairs(BUFF_SLOTS) do
+    for _, slot in ipairs(slots) do slot.key = cls .. ":" .. slot.id; slot.caster = cls end
+end
+
+-- Old-style extra buffs (anything you type in yourself on the Buffs page)
+local CLASS_DEFAULTS = {}
+
+local REZ_SPELLS = { "Redemption", "Resurrection", "Ancestral Spirit", "Revive", "Rebirth" }
+
+-- Cure spells and what each removes (for the hover reminder)
+local CURES = {
+    { "Purify",              Poison = true, Disease = true },
+    { "Cleanse",             Magic = true, Poison = true, Disease = true },
+    { "Remove Curse",        Curse = true },
+    { "Remove Lesser Curse", Curse = true },
+    { "Cure Poison",         Poison = true },
+    { "Abolish Poison",      Poison = true },
+    { "Dispel Magic",        Magic = true },
+    { "Cure Disease",        Disease = true },
+    { "Abolish Disease",     Disease = true },
+    { "Purify Disease",      Disease = true },
+    { "Remove Corruption",   Curse = true, Poison = true },
+    { "Nature's Cure",       Magic = true, Curse = true, Poison = true },
+    { "Purify Spirit",       Magic = true, Curse = true },
+    { "Cleanse Spirit",      Curse = true },
+    { "Detox",               Poison = true, Disease = true },
+    { "Cleanse Toxins",      Poison = true, Disease = true },
+}
+local CURE_TYPES = { "Magic", "Curse", "Poison", "Disease" }
+
+local DEFAULTS = {
+    chat = true,          -- chat lines
+    screen = true,        -- big warning text in the middle of the screen
+    sound = true,         -- sounds
+    debuffGlow = true,    -- glow around portraits with a debuff you can cure
+    buffBadges = true,    -- badge on portraits missing your buffs
+    dragTrade = true,     -- drop an item on a portrait to trade
+    aggro = true,         -- red flash when a non-tank gets hit
+    selfAggro = true,     -- warn when a mob turns on YOU (not the tank)
+    selfAggroSolo = false, -- ...also when you're not in a group (off: solo you always have aggro)
+    rangeFade = true,     -- fade party portraits that are out of range
+    hots = true,          -- your heal-over-time icons on portraits
+    deaths = true,        -- dead-member reminder after combat
+    cureTip = true,       -- hover a glowing portrait to see which click cures it
+    minimap = true,       -- PartyWatch button on the minimap
+    lowHealth = true,     -- red ring when someone drops below lowHealthPct
+    lowHealthPct = 35,
+    speakPartyPct = 40,   -- Blizzard's spoken party health alert level
+    lowMana = true,       -- water icon on portraits below lowManaPct
+    lowManaPct = 25,
+    manaChat = true,      -- after combat, list who is low on mana
+    rezAnnounce = true,   -- tell the group who you're rezzing
+    healer = nil,         -- healer's name if roles aren't set (for Soulstone etc.)
+    groupBuffs = false,   -- cast group versions (Gift of the Wild...) when grouped
+    buffButton = true,    -- on-screen "cast next missing buff" button (out of combat)
+    clickBadges = true,   -- click a portrait badge to cast that buff / rez
+    minimapAngle = 200,   -- where the button sits around the minimap, in degrees
+    warnSeconds = 60,     -- warn this many seconds before one of your buffs runs out
+    tank = nil,           -- name of the tank, if roles aren't set in the group
+    aggroReport = false,  -- after each fight, say whether threat could be read
+}
+
+local SOUNDS = {
+    debuff = 8959,   -- raid warning horn: "cure someone"
+    buff   = 12867,  -- alarm clock chime: "rebuff / rez someone"
+    aggro  = 37666,  -- boss whisper sting: "someone pulled aggro"
+    dead   = 12867,  -- same chime as rebuffing: an after-combat chore
+}
+local SOUND_GAP = { debuff = 2, buff = 2, aggro = 1.5, dead = 2 } -- seconds between repeats
+
+local DISPEL_COLORS = {
+    Magic   = { 0.20, 0.60, 1.00 },
+    Curse   = { 0.60, 0.00, 1.00 },
+    Disease = { 0.60, 0.40, 0.00 },
+    Poison  = { 0.00, 0.60, 0.00 },
+}
+-- Same colors by the game's dispel type number, for when names are hidden in combat
+local DISPEL_IDS = { [1] = "Magic", [2] = "Curse", [3] = "Disease", [4] = "Poison" }
+
+---------------------------------------------------------------------------
+-- Helpers that cope with the game hiding values from add-ons in combat
+---------------------------------------------------------------------------
+local isSecret = issecretvalue or function() return false end
+
+local function safe(v)
+    if v == nil or isSecret(v) then return nil end
+    return v
+end
+
+local function try(fn, ...)
+    local ok, err = pcall(fn, ...)
+    if not ok and db and db.debug then
+        DEFAULT_CHAT_FRAME:AddMessage("|cffff5555PartyWatch error|r: " .. tostring(err))
+    end
+    return ok
+end
+
+local function Print(msg)
+    DEFAULT_CHAT_FRAME:AddMessage("|cff33ff99PartyWatch|r: " .. msg)
+end
+
+local lastSound = {}
+local function Ping(kind)
+    if not db.sound then return end
+    local now = GetTime()
+    if lastSound[kind] and now - lastSound[kind] < (SOUND_GAP[kind] or 2) then return end
+    lastSound[kind] = now
+    PlaySound(SOUNDS[kind] or SOUNDS.debuff, "Master")
+end
+
+local function ScreenText(msg, r, g, b)
+    if not db.screen then return end
+    if RaidNotice_AddMessage and RaidWarningFrame then
+        RaidNotice_AddMessage(RaidWarningFrame, msg, { r = r or 1, g = g or 0.82, b = b or 0 })
+    elseif UIErrorsFrame then
+        UIErrorsFrame:AddMessage(msg, r or 1, g or 0.82, b or 0)
+    end
+end
+
+-- Warnings that land at the same moment (an area debuff on five people)
+-- are gathered into one line instead of five.
+local pending = {}
+local function QueueWarn(kind, prefix, who, r, g, b)
+    local p = pending[kind]
+    if not p then
+        p = { prefix = prefix, names = {}, r = r, g = g, b = b }
+        pending[kind] = p
+        C_Timer.After(0.3, function()
+            pending[kind] = nil
+            local names = p.names
+            local text
+            if #names <= 3 then
+                text = table.concat(names, ", ")
+            else
+                text = names[1] .. ", " .. names[2] .. " +" .. (#names - 2) .. " more"
+            end
+            ScreenText(p.prefix .. text, p.r, p.g, p.b)
+            Ping(kind)
+        end)
+    end
+    for _, n in ipairs(p.names) do if n == who then return end end
+    p.names[#p.names + 1] = who
+end
+
+local function UnitLabel(unit)
+    if UnitIsUnit(unit, "player") then return "You" end
+    return safe(UnitName(unit)) or unit
+end
+
+local function KnowsSpell(name)
+    if C_Spell and C_Spell.GetSpellInfo then
+        local ok, info = pcall(C_Spell.GetSpellInfo, name)
+        return ok and info ~= nil
+    end
+    return GetSpellInfo and GetSpellInfo(name) ~= nil
+end
+
+local function SpellIcon(name)
+    if C_Spell and C_Spell.GetSpellTexture then
+        local ok, tex = pcall(C_Spell.GetSpellTexture, name)
+        if ok and tex then return tex end
+    end
+    if GetSpellTexture then return GetSpellTexture(name) end
+    return 134400 -- question mark
+end
+
+local function FindAuraByName(unit, name, filter)
+    if C_UnitAuras and C_UnitAuras.GetAuraDataBySpellName then
+        local ok, aura = pcall(C_UnitAuras.GetAuraDataBySpellName, unit, name, filter)
+        if ok then return aura end
+    end
+end
+
+-- List of aura IDs on a unit for a filter. The list itself is never hidden,
+-- so "does this person have one?" still works in combat.
+local function AuraIDs(unit, filter, max)
+    if C_UnitAuras and C_UnitAuras.GetUnitAuraInstanceIDs then
+        local ok, ids = pcall(C_UnitAuras.GetUnitAuraInstanceIDs, unit, filter, max)
+        if ok and type(ids) == "table" then return ids end
+    end
+    -- Older clients: fall back to reading auras one by one
+    local ids = {}
+    if C_UnitAuras and C_UnitAuras.GetAuraDataByIndex then
+        for i = 1, max or 40 do
+            local ok, aura = pcall(C_UnitAuras.GetAuraDataByIndex, unit, i, filter)
+            if not ok or not aura then break end
+            ids[#ids + 1] = safe(aura.auraInstanceID) or -i
+        end
+    end
+    return ids
+end
+
+local function AuraData(unit, id)
+    if id and id > 0 and C_UnitAuras and C_UnitAuras.GetAuraDataByAuraInstanceID then
+        local ok, data = pcall(C_UnitAuras.GetAuraDataByAuraInstanceID, unit, id)
+        if ok then return data end
+    end
+end
+
+local dispelCurve
+local function DispelColorCurve()
+    if dispelCurve ~= nil then return dispelCurve end
+    dispelCurve = false
+    if C_CurveUtil and C_CurveUtil.CreateColorCurve and CreateColor then
+        local ok = pcall(function()
+            local c = C_CurveUtil.CreateColorCurve()
+            if c.SetType and Enum and Enum.LuaCurveType then c:SetType(Enum.LuaCurveType.Step) end
+            c:AddPoint(0, CreateColor(1, 0.1, 0.1, 1))
+            for id, name in pairs(DISPEL_IDS) do
+                local col = DISPEL_COLORS[name]
+                c:AddPoint(id, CreateColor(col[1], col[2], col[3], 1))
+            end
+            c:AddPoint(5, CreateColor(1, 0.1, 0.1, 1))
+            dispelCurve = c
+        end)
+        if not ok then dispelCurve = false end
+    end
+    return dispelCurve
+end
+
+---------------------------------------------------------------------------
+-- Group and tank
+---------------------------------------------------------------------------
+local function GroupUnits()
+    local units = { "player" }
+    if IsInRaid() then
+        for i = 1, GetNumGroupMembers() do
+            local u = "raid" .. i
+            if UnitExists(u) and not UnitIsUnit(u, "player") then units[#units + 1] = u end
+        end
+    else
+        for i = 1, 4 do
+            if UnitExists("party" .. i) then units[#units + 1] = "party" .. i end
+        end
+    end
+    return units
+end
+
+-- Group, plus anyone friendly outside the group that you have targeted or focused.
+-- They get exactly the same treatment as party members.
+local function IsOutsider(unit)
+    return UnitExists(unit) and UnitCanAssist("player", unit)
+        and not UnitIsUnit(unit, "player") and not UnitInParty(unit) and not UnitInRaid(unit)
+end
+
+local function BuffUnits()
+    local units = GroupUnits()
+    local pos = 2 -- right after you
+    for _, u in ipairs({ "target", "focus" }) do
+        if IsOutsider(u) and not (u == "focus" and UnitIsUnit("focus", "target")) then
+            table.insert(units, pos, u)
+            pos = pos + 1
+        end
+    end
+    return units
+end
+
+local function InGroup()
+    return IsInGroup and IsInGroup() or GetNumGroupMembers() > 0
+end
+
+local function IsTank(unit)
+    local role = safe(UnitGroupRolesAssigned and UnitGroupRolesAssigned(unit))
+    if role == "TANK" then return true end
+    if db.tank then
+        local name = safe(UnitName(unit))
+        if name and name:lower() == db.tank:lower() then return true end
+    end
+    return false
+end
+
+local function IsHealer(unit)
+    local role = safe(UnitGroupRolesAssigned and UnitGroupRolesAssigned(unit))
+    if role == "HEALER" then return true end
+    if db.healer then
+        local name = safe(UnitName(unit))
+        if name and name:lower() == db.healer:lower() then return true end
+    end
+    return false
+end
+
+local function KnownTank()
+    if db.tank then return true end
+    for _, u in ipairs(GroupUnits()) do
+        if safe(UnitGroupRolesAssigned and UnitGroupRolesAssigned(u)) == "TANK" then return true end
+    end
+    return false
+end
+
+---------------------------------------------------------------------------
+-- Finding Blizzard's frames
+---------------------------------------------------------------------------
+local hooked = {}   -- frame -> overlay
+
+local function FrameUnit(frame)
+    for _, key in ipairs({ "displayedUnit", "unit", "unitToken" }) do
+        local u = frame[key]
+        if type(u) == "string" then return u end
+    end
+    if frame.GetAttribute then
+        local u = frame:GetAttribute("unit")
+        if type(u) == "string" then return u end
+    end
+end
+
+local function FindPortrait(frame)
+    if frame.Portrait then return frame.Portrait end
+    if frame.portrait then return frame.portrait end
+    local c = frame.PlayerFrameContainer
+    if c and c.PlayerPortrait then return c.PlayerPortrait end
+    local name = frame:GetName()
+    if name and _G[name .. "Portrait"] then return _G[name .. "Portrait"] end
+end
+
+local function CollectFrames()
+    local list = {}
+    if PlayerFrame then list[#list + 1] = PlayerFrame end
+    if TargetFrame then list[#list + 1] = TargetFrame end
+    if FocusFrame then list[#list + 1] = FocusFrame end
+    if PartyFrame and PartyFrame.PartyMemberFramePool then
+        for f in PartyFrame.PartyMemberFramePool:EnumerateActive() do list[#list + 1] = f end
+    end
+    for i = 1, 4 do
+        local f = PartyFrame and PartyFrame["MemberFrame" .. i]
+        if f then list[#list + 1] = f end
+        f = _G["PartyMemberFrame" .. i] -- classic-style party frames
+        if f then list[#list + 1] = f end
+    end
+    -- Raid frames and raid-style party frames
+    for i = 1, 5 do
+        local f = _G["CompactPartyFrameMember" .. i]
+        if f then list[#list + 1] = f end
+    end
+    for i = 1, 80 do
+        local f = _G["CompactRaidFrame" .. i]
+        if f then list[#list + 1] = f end
+    end
+    for g = 1, 8 do
+        for m = 1, 5 do
+            local f = _G["CompactRaidGroup" .. g .. "Member" .. m]
+            if f then list[#list + 1] = f end
+        end
+    end
+    return list
+end
+
+---------------------------------------------------------------------------
+-- Overlays we add to each Blizzard frame
+---------------------------------------------------------------------------
+local function Pulse(region, low, speed)
+    local ag = region:CreateAnimationGroup()
+    ag:SetLooping("BOUNCE")
+    local a = ag:CreateAnimation("Alpha")
+    a:SetFromAlpha(1)
+    a:SetToAlpha(low or 0.25)
+    a:SetDuration(speed or 0.6)
+    a:SetSmoothing("IN_OUT")
+    return ag
+end
+
+local function OnReceiveDrag(frame)
+    if not db.dragTrade or not CursorHasItem() then return end
+    local unit = FrameUnit(frame)
+    if not unit or UnitIsUnit(unit, "player") or not UnitIsPlayer(unit) then return end
+    if C_Item and C_Item.DropItemOnUnit then
+        C_Item.DropItemOnUnit(unit)
+    elseif DropItemOnUnit then
+        DropItemOnUnit(unit)
+    end
+end
+
+-- A soft colored circle behind the portrait that peeks out around the gold ring
+local function RingBehind(frame, portrait, levelDrop, grow, speed, low)
+    local holder = CreateFrame("Frame", nil, frame)
+    holder:SetFrameLevel(math.max(0, frame:GetFrameLevel() - levelDrop))
+    holder:Hide()
+    local tex = holder:CreateTexture(nil, "BACKGROUND")
+    if portrait then
+        tex:SetTexture("Interface\\CharacterFrame\\TempPortraitAlphaMask")
+        tex:SetPoint("TOPLEFT", portrait, "TOPLEFT", -grow, grow)
+        tex:SetPoint("BOTTOMRIGHT", portrait, "BOTTOMRIGHT", grow, -grow)
+        tex:SetBlendMode("ADD")
+        holder:SetAllPoints(portrait)
+    else
+        -- Raid frames have no portrait: a colored edge around the frame instead
+        tex:SetColorTexture(1, 1, 1, 0.9)
+        tex:SetPoint("TOPLEFT", frame, "TOPLEFT", -grow / 3, grow / 3)
+        tex:SetPoint("BOTTOMRIGHT", frame, "BOTTOMRIGHT", grow / 3, -grow / 3)
+        holder:SetAllPoints(frame)
+    end
+    holder.tex = tex
+    holder.anim = Pulse(holder, low, speed)
+    return holder
+end
+
+---------------------------------------------------------------------------
+-- Blizzard built-ins: game options that do part of the job natively (and work
+-- in combat). The game's own settings are the source of truth; PartyWatch just
+-- flips them, and turns them on once with healer-friendly values.
+---------------------------------------------------------------------------
+local function CV(name) return GetCVar and GetCVar(name) end
+local function CVNum(name) return tonumber(CV(name) or 0) or 0 end
+local function SetCV(name, value)
+    if InCombatLockdown() then return false end
+    return pcall(SetCVar, name, tostring(value))
+end
+
+local SPEAK = { "CAAPartyHealthPercent", "CAADebuffSelfAlert", "CAASayIfTargeted" }
+local function CAAOn() return CVNum("CAAEnabled") == 1 end
+
+-- Turn the game's Combat Audio Alerts on, minus the chatty defaults
+local function EnableCAA()
+    if CAAOn() then return end
+    SetCV("CAAEnabled", 1)
+    db.weEnabledCAA = true
+    for _, name in ipairs({ "CAASayCombatStart", "CAASayCombatEnd", "CAATargetName", "CAASayYourDebuffs" }) do
+        SetCV(name, 0)
+    end
+    SetCV("CAATargetHealthPercent", 0)
+end
+local function MaybeDisableCAA()
+    if not db.weEnabledCAA then return end
+    for _, name in ipairs(SPEAK) do if CVNum(name) > 0 then return end end
+    SetCV("CAAEnabled", 0)
+    db.weEnabledCAA = nil
+end
+
+local function PartyPctIndex(pct) return math.max(1, math.min(10, math.floor((110 - pct) / 10 + 0.5))) end
+
+local BUILTINS = {
+    { id = "speakParty", group = "speak", label = "Say when a party member's health is low",
+      desc = "The game speaks the warning, in combat too. Uses the level below.",
+      get = function() return CAAOn() and CVNum("CAAPartyHealthPercent") > 0 end,
+      set = function(on)
+          if on then EnableCAA(); SetCV("CAAPartyHealthPercent", PartyPctIndex(db.speakPartyPct))
+          else SetCV("CAAPartyHealthPercent", 0); MaybeDisableCAA() end
+      end },
+    { id = "speakDebuff", group = "speak", label = "Say the type of debuffs that land on you",
+      desc = "\"Curse\", \"Poison\" and so on, so you know what to cure on yourself.",
+      get = function() return CAAOn() and CVNum("CAADebuffSelfAlert") > 0 end,
+      set = function(on)
+          if on then EnableCAA(); SetCV("CAADebuffSelfAlert", 1)
+          else SetCV("CAADebuffSelfAlert", 0); MaybeDisableCAA() end
+      end },
+    { id = "speakAggro", group = "speak", label = "Say when you pull aggro",
+      desc = "Blizzard's version. It needs \"Say target name\" on to work, so it also reads mob names constantly. PartyWatch's own aggro warning (Frames page) does this without the names.",
+      get = function() return CAAOn() and CVNum("CAASayIfTargeted") == 1 end,
+      set = function(on)
+          if on then EnableCAA(); SetCV("CAASayIfTargeted", 1)
+          else SetCV("CAASayIfTargeted", 0); MaybeDisableCAA() end
+      end },
+    { id = "raidDispel", group = "raid", label = "Highlight debuffs you can cure",
+      desc = "Blizzard's own animated border on raid frames. PartyWatch stops drawing its rings there.",
+      get = function() return CVNum("raidFramesDispelIndicatorType") == 1 end,
+      set = function(on)
+          SetCV("raidFramesDispelIndicatorType", on and 1 or 0)
+          if on then SetCV("raidFramesDispelIndicatorAnimatedBorder", 1) end
+      end },
+    { id = "raidAggro", group = "raid", label = "Aggro highlight",
+      desc = "Red border on raid frames for whoever has a mob's attention.",
+      get = function() return CVNum("raidFramesDisplayAggroHighlight") == 1 end,
+      set = function(on) SetCV("raidFramesDisplayAggroHighlight", on and 1 or 0) end },
+    { id = "raidHeals", group = "raid", label = "Incoming heals",
+      desc = "Shows heals on the way, so you don't overheal.",
+      get = function() return CVNum("raidFramesDisplayIncomingHeals") == 1 end,
+      set = function(on) SetCV("raidFramesDisplayIncomingHeals", on and 1 or 0) end },
+    { id = "raidMana", group = "raid", label = "Mana bars",
+      desc = "A thin mana bar under each raid frame.",
+      get = function() return CVNum("raidFramesDisplayPowerBars") == 1 end,
+      set = function(on) SetCV("raidFramesDisplayPowerBars", on and 1 or 0) end },
+    { id = "raidOnlyDispel", group = "raid", label = "Only show debuffs you can cure",
+      desc = "Hides every other debuff icon on raid frames. Cleaner, but you may miss a boss debuff. Off by default.",
+      get = function() return CVNum("raidFramesDisplayOnlyDispellableDebuffs") == 1 end,
+      set = function(on) SetCV("raidFramesDisplayOnlyDispellableDebuffs", on and 1 or 0) end },
+}
+UI.BUILTINS = BUILTINS
+
+local function RaidDispelByGame() return CVNum("raidFramesDispelIndicatorType") == 1 end
+
+-- First run: switch on the healer-friendly set once. After that the game's
+-- settings are left alone unless you change them from PartyWatch.
+local function ApplyBuiltinDefaults()
+    if db.builtinsApplied or InCombatLockdown() then return end
+    for _, b in ipairs(BUILTINS) do
+        if b.id ~= "raidOnlyDispel" and b.id ~= "speakAggro" then pcall(b.set, true) end
+    end
+    db.builtinsApplied = true
+    Print("turned on Blizzard's spoken party health alerts and raid frame helpers - see PartyWatch > Blizzard to change them")
+end
+
+---------------------------------------------------------------------------
+-- In-combat display. WoW Forever blocks add-ons from READING buffs and
+-- debuffs in combat, but lets us hand the game a filter and have it draw the
+-- matching auras itself ("native aura containers"; same method as HealBot
+-- for Forever). We never see the data, so these can't make sounds.
+-- Rules: build only out of combat; anchor -> SetUnit -> add slots -> enable last.
+---------------------------------------------------------------------------
+local nativeOK
+local function NativeSupported()
+    if nativeOK ~= nil then return nativeOK end
+    local ok, f = pcall(CreateFrame, "AuraContainer", nil, UIParent, "CustomAuraContainerTemplate")
+    nativeOK = (ok and f and type(f.AddAuraGroup) == "function") and true or false
+    if ok and f then f:Hide() end
+    return nativeOK
+end
+
+local function NativeContainer(parent, level)
+    local c = CreateFrame("AuraContainer", nil, parent, "CustomAuraContainerTemplate")
+    c:Hide()
+    c:SetFrameLevel(math.max(0, level))
+    if c.SetMouseClickEnabled then pcall(c.SetMouseClickEnabled, c, false) end
+    if c.SetMouseMotionEnabled then pcall(c.SetMouseMotionEnabled, c, false) end
+    return c
+end
+
+-- One slot per debuff type, each drawing a ring in that type's color
+local function BuildNativeDebuffRings(ov, unit)
+    local frame, portrait = ov.frame, ov.portrait
+    local anchor = portrait or frame
+    local c = NativeContainer(frame, frame:GetFrameLevel() - 1)
+    c:SetAllPoints(anchor)
+    c:SetUnit(unit)
+    for _, kind in ipairs({ "Magic", "Curse", "Disease", "Poison" }) do
+        local col = DISPEL_COLORS[kind]
+        local init = function(btn)
+            btn:ClearAllPoints()
+            local grow = portrait and 7 or 2
+            btn:SetPoint("TOPLEFT", anchor, "TOPLEFT", -grow, grow)
+            btn:SetPoint("BOTTOMRIGHT", anchor, "BOTTOMRIGHT", grow, -grow)
+            if btn.SetMouseClickEnabled then btn:SetMouseClickEnabled(false) end
+            if btn.SetMouseMotionEnabled then btn:SetMouseMotionEnabled(false) end
+            if not btn.pwRing then
+                local ring = btn:CreateTexture(nil, "BACKGROUND")
+                ring:SetAllPoints(btn)
+                if portrait then
+                    ring:SetTexture("Interface\\CharacterFrame\\TempPortraitAlphaMask")
+                    ring:SetBlendMode("ADD")
+                else
+                    ring:SetColorTexture(1, 1, 1, 0.9)
+                end
+                ring:SetVertexColor(col[1], col[2], col[3])
+                local ag = ring:CreateAnimationGroup()
+                ag:SetLooping("BOUNCE")
+                local a = ag:CreateAnimation("Alpha")
+                a:SetFromAlpha(1); a:SetToAlpha(0.3); a:SetDuration(0.6); a:SetSmoothing("IN_OUT")
+                ag:Play()
+                btn.pwRing = ring
+                -- the game wants an icon to fill; keep it invisible
+                local icon = btn:CreateTexture(nil, "ARTWORK")
+                icon:SetSize(1, 1)
+                icon:SetPoint("CENTER")
+                icon:SetAlpha(0)
+                if btn.SetIcon then btn:SetIcon(icon) end
+            end
+        end
+        local opts = { candidateFilters = { includeDispelTypes = { [kind] = true } }, initializeFrame = init }
+        if c.AddAuraSlot then
+            c:AddAuraSlot("pw" .. kind, "HARMFUL|RAID", opts)
+        else
+            opts.maxFrameCount = 1
+            opts.layout = { elementWidth = 1, elementHeight = 1, elementSpacing = 0, lineSpacing = 0, groupSpacing = 0 }
+            c:AddAuraGroup("pw" .. kind, "HARMFUL|RAID", opts)
+        end
+    end
+    c:SetEnabled(true)
+    return c
+end
+
+-- Your heal-over-time spells, drawn by the game with their countdown sweeps
+local function BuildNativeHots(ov, unit)
+    local frame, portrait = ov.frame, ov.portrait
+    if not portrait then return nil end
+    local size = frame == PlayerFrame and 15 or 13
+    local c = NativeContainer(frame, frame:GetFrameLevel() + 9)
+    c:SetPoint("BOTTOMLEFT", portrait, "BOTTOMLEFT", -3, -4)
+    c:SetSize(size * 3 + 2, size)
+    if c.SetFlowLayoutAnchorPoint then c:SetFlowLayoutAnchorPoint("BOTTOMLEFT") end
+    if c.SetFlowLayoutGrowthDirection and AnchorUtil and AnchorUtil.FlowDirection then
+        pcall(c.SetFlowLayoutGrowthDirection, c, AnchorUtil.FlowDirection.Right, AnchorUtil.FlowDirection.Up)
+    end
+    c:SetUnit(unit)
+    c:AddAuraGroup("pwhots", "HELPFUL|PLAYER|RAID_IN_COMBAT", {
+        maxFrameCount = 3,
+        layout = { elementWidth = size, elementHeight = size, elementSpacing = 1, lineSpacing = 1,
+                   groupSpacing = 0, elementSpacingX = 1, elementSpacingY = 1, gapX = 0 },
+        initializeFrame = function(btn)
+            btn:SetSize(size, size)
+            if btn.SetMouseClickEnabled then btn:SetMouseClickEnabled(false) end
+            if btn.SetMouseMotionEnabled then btn:SetMouseMotionEnabled(false) end
+            if not btn.pwIcon then
+                local bg = btn:CreateTexture(nil, "BACKGROUND")
+                bg:SetColorTexture(0, 0, 0, 1)
+                bg:SetPoint("TOPLEFT", -1, 1)
+                bg:SetPoint("BOTTOMRIGHT", 1, -1)
+                local icon = btn:CreateTexture(nil, "ARTWORK")
+                icon:SetAllPoints(btn)
+                icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+                btn.pwIcon = icon
+                if btn.SetIcon then btn:SetIcon(icon) end
+                if btn.SetDurationCooldown then
+                    local cd = CreateFrame("Cooldown", nil, btn, "CooldownFrameTemplate")
+                    cd:SetAllPoints(btn)
+                    cd:SetReverse(true)
+                    cd:SetDrawEdge(false)
+                    if cd.SetHideCountdownNumbers then cd:SetHideCountdownNumbers(true) end
+                    btn:SetDurationCooldown(cd)
+                end
+            end
+        end,
+    })
+    c:SetEnabled(true)
+    return c
+end
+
+local function ShowNative(c, show)
+    if not c then return end
+    if show then
+        if not c:IsShown() then
+            c:Show()
+            if c.UpdateAllAuras then pcall(c.UpdateAllAuras, c) end
+        end
+    elseif c:IsShown() then
+        c:Hide()
+    end
+end
+
+-- Keep native containers pointed at whoever the frame shows (out of combat only)
+local function SyncNative(ov)
+    if InCombatLockdown() then return end
+    local unit = FrameUnit(ov.frame)
+    if not unit then return end
+    if NativeSupported() then
+        if not ov.nativeDebuffs then
+            local ok, c = pcall(BuildNativeDebuffRings, ov, unit)
+            ov.nativeDebuffs = ok and c or false
+            if not ok and db.debug then Print("native debuff rings failed: " .. tostring(c)) end
+        end
+        if ov.portrait and ov.nativeHots == nil then
+            local ok, c = pcall(BuildNativeHots, ov, unit)
+            ov.nativeHots = ok and c or false
+            if not ok and db.debug then Print("native HoT icons failed: " .. tostring(c)) end
+        end
+        if ov.nativeUnit ~= unit then
+            for _, c in ipairs({ ov.nativeDebuffs, ov.nativeHots }) do
+                if c then pcall(c.SetUnit, c, unit) end
+            end
+            ov.nativeUnit = unit
+        end
+    end
+    local gameDoesIt = ov.compact and RaidDispelByGame()
+    ShowNative(ov.nativeDebuffs or nil, db.debuffGlow and UnitExists(unit) and not gameDoesIt)
+    ShowNative(ov.nativeHots or nil, db.hots and UnitExists(unit))
+end
+
+local function BuildOverlay(frame)
+    local isCompact = type(frame.aggroHighlight) == "table" or (frame:GetName() or ""):find("^Compact") ~= nil
+    local portrait = not isCompact and FindPortrait(frame) or nil
+    local ov = { frame = frame, compact = isCompact, portrait = portrait }
+
+    ov.glow = RingBehind(frame, portrait, 1, 7, 0.6, 0.3)
+
+    -- Low health: red ring whose brightness the game sets from their health
+    ov.lowhp = RingBehind(frame, portrait, 2, 10, 0.45, 0.35)
+    ov.lowhp.tex:SetVertexColor(1, 0, 0, 0)
+
+    -- Low mana: a small water icon the game fades in when their mana is low
+    if portrait then
+        local m = frame:CreateTexture(nil, "OVERLAY", nil, 6)
+        m:SetTexture("Interface\\Icons\\INV_Drink_07")
+        m:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+        m:SetSize(12, 12)
+        m:SetPoint("CENTER", portrait, "BOTTOMRIGHT", -3, 4)
+        m:SetVertexColor(1, 1, 1, 0)
+        ov.mana = m
+    end
+
+    -- Raid frames already show aggro themselves, so only portrait frames get ours
+    if not isCompact then
+        ov.aggro = RingBehind(frame, portrait, 1, 11, 0.25, 0.15)
+        ov.aggro.tex:SetVertexColor(1, 0, 0)
+    end
+
+    -- Badge: missing buff / dead
+    local badge = CreateFrame("Frame", nil, frame)
+    badge:SetFrameLevel(frame:GetFrameLevel() + 10)
+    badge:SetSize(18, 18)
+    if portrait then
+        badge:SetPoint("CENTER", portrait, "TOPRIGHT", -2, -2)
+    else
+        badge:SetPoint("CENTER", frame, "TOPRIGHT", -4, -4)
+    end
+    badge:EnableMouse(false)
+    badge:Hide()
+    badge.ring = badge:CreateTexture(nil, "BACKGROUND")
+    badge.ring:SetPoint("TOPLEFT", -1, 1)
+    badge.ring:SetPoint("BOTTOMRIGHT", 1, -1)
+    badge.icon = badge:CreateTexture(nil, "ARTWORK")
+    badge.icon:SetAllPoints()
+    badge.icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+    badge.timer = badge:CreateFontString(nil, "OVERLAY", "NumberFontNormalSmall")
+    badge.timer:SetPoint("TOP", badge, "BOTTOM", 0, -1)
+    badge.anim = Pulse(badge, 0.35)
+    ov.badge = badge
+
+    -- Invisible secure button over the badge: click it to cast the missing buff
+    -- (or rez). Only armed out of combat; switched off the moment combat starts.
+    local catcher = CreateFrame("Button", nil, frame, "SecureActionButtonTemplate")
+    catcher:SetSize(22, 22)
+    if portrait then
+        catcher:SetPoint("CENTER", portrait, "TOPRIGHT", -2, -2)
+    else
+        catcher:SetPoint("CENTER", frame, "TOPRIGHT", -4, -4)
+    end
+    catcher:SetFrameLevel(frame:GetFrameLevel() + 12)
+    catcher:RegisterForClicks("AnyUp")
+    catcher:EnableMouse(false)
+    catcher:SetScript("OnEnter", function(self)
+        if not self.label then return end
+        GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+        GameTooltip:AddLine("Click: " .. self.label, 1, 1, 1)
+        GameTooltip:AddLine("on " .. (self.who or "them"), 0.8, 0.8, 0.8)
+        GameTooltip:Show()
+    end)
+    catcher:SetScript("OnLeave", GameTooltip_Hide)
+    catcher:RegisterForClicks("AnyUp")
+    catcher:SetScript("PostClick", function(self, mouse)
+        if mouse == "RightButton" then UI.OpenPersonMenu(self, self.unit) end
+    end)
+    ov.catcher = catcher
+
+    -- Heal-over-time icons along the bottom of the portrait (raid frames show buffs themselves).
+    -- These are the fallback for clients without native aura containers.
+    if portrait and not NativeSupported() then
+        ov.hots = {}
+        local size = frame == PlayerFrame and 15 or 13
+        for i = 1, 3 do
+            local b = CreateFrame("Frame", nil, frame)
+            b:SetFrameLevel(frame:GetFrameLevel() + 9)
+            b:SetSize(size, size)
+            b:SetPoint("BOTTOMLEFT", portrait, "BOTTOMLEFT", (i - 1) * (size + 1) - 3, -4)
+            b:EnableMouse(false)
+            b:Hide()
+            local bg = b:CreateTexture(nil, "BACKGROUND")
+            bg:SetColorTexture(0, 0, 0, 1)
+            bg:SetPoint("TOPLEFT", -1, 1)
+            bg:SetPoint("BOTTOMRIGHT", 1, -1)
+            b.icon = b:CreateTexture(nil, "ARTWORK")
+            b.icon:SetAllPoints()
+            b.icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+            b.cd = CreateFrame("Cooldown", nil, b, "CooldownFrameTemplate")
+            b.cd:SetAllPoints()
+            if b.cd.SetHideCountdownNumbers then b.cd:SetHideCountdownNumbers(true) end
+            if b.cd.SetReverse then b.cd:SetReverse(true) end
+            if b.cd.SetDrawEdge then b.cd:SetDrawEdge(false) end
+            ov.hots[i] = b
+        end
+    end
+
+    -- Range fading only on the portrait party frames (raid frames fade themselves)
+    ov.fadeRange = not isCompact and frame ~= PlayerFrame and frame ~= TargetFrame and frame ~= FocusFrame
+
+    SyncNative(ov)
+
+    if frame.HookScript then
+        frame:HookScript("OnReceiveDrag", OnReceiveDrag)
+        frame:HookScript("OnEnter", function(self) try(UI.AddCureTip, self) end)
+        frame:HookScript("OnLeave", function(self)
+            if UI.tipOwner == self then UI.tipOwner = nil; GameTooltip:Hide() end
+        end)
+    end
+    return ov
+end
+
+local function HookFrames()
+    if InCombatLockdown() then return end
+    for _, frame in ipairs(CollectFrames()) do
+        if not hooked[frame] then
+            try(function() hooked[frame] = BuildOverlay(frame) end)
+        end
+    end
+end
+
+local function OverlaysForUnit(unit)
+    local out = {}
+    for frame, ov in pairs(hooked) do
+        local u = FrameUnit(frame)
+        if u and frame:IsVisible() and UnitExists(u) and UnitIsUnit(u, unit) then
+            out[#out + 1] = ov
+        end
+    end
+    return out
+end
+
+local function ShowAnim(holder)
+    if not holder:IsShown() then holder:Show(); holder.anim:Play() end
+end
+local function HideAnim(holder)
+    if holder:IsShown() and not holder.testing then holder.anim:Stop(); holder:Hide() end
+end
+
+---------------------------------------------------------------------------
+-- 1. Curable debuffs
+---------------------------------------------------------------------------
+local debuffState = {}
+
+local function UpdateDebuff(unit)
+    -- "HARMFUL|RAID" = debuffs that you personally are able to dispel
+    local ids = AuraIDs(unit, "HARMFUL|RAID", 1)
+    local id = ids[1]
+    local has = id ~= nil and not UnitIsDeadOrGhost(unit)
+
+    -- Color by type: read it directly if we can, otherwise let the game color it
+    local r, g, b, gameColor, dn = 1, 0.1, 0.1, nil, nil
+    if has then
+        local data = AuraData(unit, id)
+        dn = data and safe(data.dispelName)
+        if dn and DISPEL_COLORS[dn] then
+            local c = DISPEL_COLORS[dn]; r, g, b = c[1], c[2], c[3]
+        elseif id > 0 and C_UnitAuras.GetAuraDispelTypeColor and DispelColorCurve() then
+            local ok, col = pcall(C_UnitAuras.GetAuraDispelTypeColor, unit, id, DispelColorCurve())
+            if ok then gameColor = col end
+        end
+    end
+
+    for _, ov in ipairs(OverlaysForUnit(unit)) do
+        ov.dispelType = has and dn or nil
+        if has and db.debuffGlow and not ov.nativeDebuffs and not (ov.compact and RaidDispelByGame()) then
+            local colored = false
+            if gameColor then
+                colored = pcall(function() ov.glow.tex:SetVertexColor(gameColor:GetRGBA()) end)
+            end
+            if not colored then ov.glow.tex:SetVertexColor(r, g, b) end
+            ShowAnim(ov.glow)
+        else
+            HideAnim(ov.glow)
+        end
+    end
+
+    local key = safe(UnitGUID(unit)) or unit
+    -- A target who is also in your group already warns through their party/raid slot
+    if (unit == "target" or unit == "focus") and not IsOutsider(unit) then return end
+    if has and not debuffState[key] then
+        QueueWarn("debuff", "Cure: ", UnitLabel(unit), r, g, b)
+    end
+    debuffState[key] = has or nil
+end
+
+---------------------------------------------------------------------------
+-- 2. Your heal-over-time spells
+---------------------------------------------------------------------------
+local function UpdateHots(unit)
+    local ids = db.hots and AuraIDs(unit, "HELPFUL|PLAYER|RAID_IN_COMBAT", 3) or {}
+    for _, ov in ipairs(OverlaysForUnit(unit)) do
+        if ov.hots then
+            for i = 1, 3 do
+                local b, id = ov.hots[i], ids[i]
+                if id and id > 0 then
+                    local data = AuraData(unit, id)
+                    if data then b.icon:SetTexture(data.icon) end -- the game allows hidden icons here
+                    local shown = try(function()
+                        local d = C_UnitAuras.GetAuraDuration(unit, id)
+                        b.cd:SetCooldownFromDurationObject(d)
+                    end)
+                    if not shown then b.cd:Clear() end
+                    b:Show()
+                elseif not b.testing then
+                    b:Hide()
+                end
+            end
+        end
+    end
+end
+
+---------------------------------------------------------------------------
+-- 3. Aggro: someone other than the tank is being hit
+---------------------------------------------------------------------------
+local aggroState = {}
+local threatSeen = { readable = 0, hidden = 0 }
+
+local function UpdateAggro(unit)
+    local active
+    if UnitIsUnit(unit, "player") then
+        -- You: warn when a mob turns on you (unless you're the tank)
+        active = db.selfAggro and UnitAffectingCombat("player") and not IsTank("player")
+            and (InGroup() or db.selfAggroSolo)
+    else
+        active = db.aggro and InGroup() and UnitAffectingCombat("player") and not IsTank(unit) and KnownTank()
+    end
+    local status = active and UnitThreatSituation(unit) or nil
+    local hidden = active and isSecret(status)
+
+    if active then
+        if hidden then threatSeen.hidden = threatSeen.hidden + 1
+        elseif status ~= nil then threatSeen.readable = threatSeen.readable + 1 end
+    end
+
+    -- 2 = tanking but could lose it, 3 = securely tanking
+    local on = active and not hidden and status ~= nil and status >= 2
+
+    for _, ov in ipairs(OverlaysForUnit(unit)) do
+        if ov.aggro then
+            if hidden then
+                -- We can't read it, but the game can still draw it: the ring's
+                -- brightness is the hidden threat value (0 = off, 1+ = on).
+                local ok = pcall(ov.aggro.tex.SetAlpha, ov.aggro.tex, status)
+                if ok then ShowAnim(ov.aggro) else HideAnim(ov.aggro) end
+            elseif on then
+                ov.aggro.tex:SetAlpha(1)
+                ShowAnim(ov.aggro)
+            else
+                HideAnim(ov.aggro)
+            end
+        end
+    end
+
+    local key = safe(UnitGUID(unit)) or unit
+    if on and not aggroState[key] then
+        if UnitIsUnit(unit, "player") then
+            QueueWarn("aggro", "", "You have aggro!", 1, 0.2, 0.2)
+        else
+            QueueWarn("aggro", "Aggro on ", UnitLabel(unit), 1, 0.2, 0.2)
+        end
+    end
+    aggroState[key] = on or nil
+end
+
+---------------------------------------------------------------------------
+-- 4. Range fading
+---------------------------------------------------------------------------
+local function UpdateRange()
+    for frame, ov in pairs(hooked) do
+        if ov.fadeRange and frame:IsVisible() then
+            local unit = FrameUnit(frame)
+            try(function()
+                if unit and UnitExists(unit) and ((UnitInOtherParty and safe(UnitInOtherParty(unit)))
+                    or (UnitPhaseReason and UnitIsConnected(unit) and safe(UnitPhaseReason(unit)))) then
+                    return -- Blizzard dims phased / other-group members itself
+                end
+                if not db.rangeFade or not unit or not UnitExists(unit) or UnitIsUnit(unit, "player") then
+                    frame:SetAlpha(1)
+                    return
+                end
+                local inRange, checked = UnitInRange(unit)
+                if isSecret(inRange) then
+                    frame:SetAlphaFromBoolean(inRange, 1, 0.45)
+                elseif checked == false then
+                    frame:SetAlpha(1)
+                else
+                    frame:SetAlpha(inRange and 1 or 0.45)
+                end
+            end)
+        end
+    end
+end
+
+---------------------------------------------------------------------------
+-- 5. Buffs and deaths (checked out of combat)
+---------------------------------------------------------------------------
+local buffState, buffNames, deadState = {}, {}, {}
+
+local function MyClass()
+    local _, c = UnitClass("player")
+    return c
+end
+
+local function ClassOf(unit)
+    local _, c = UnitClass(unit)
+    return safe(c)
+end
+
+-- Saved choices for a slot (filled with smart defaults the first time)
+local function Cfg(slot)
+    db.classBuffs = db.classBuffs or {}
+    local t = db.classBuffs[slot.key]
+    if not t then
+        t = {}
+        if slot.kind == "unit" then
+            for _, c in ipairs(CLASS_ORDER) do t[c] = (slot.defaults and slot.defaults[c]) or "none" end
+            t.TANK = slot.tank or "class"
+            t.HEALER = slot.healer or "class"
+        else
+            t.self = slot.default or "none"
+        end
+        db.classBuffs[slot.key] = t
+    end
+    if slot.kind == "unit" and t.HEALER == nil then t.HEALER = slot.healer or "class" end
+    return t
+end
+
+local function ChoiceById(slot, id)
+    for _, ch in ipairs(slot.choices) do if ch.id == id then return ch end end
+end
+
+local function Blocked(slot, cls, id)
+    return slot.block and cls and slot.block[cls] and slot.block[cls][id]
+end
+
+-- Best rank of a poison or soulstone in your bags -> "item:12345"
+local function FindItem(base, match)
+    if not (C_Container and C_Container.GetContainerNumSlots) then return nil end
+    local best
+    for bag = 0, 4 do
+        for slotIdx = 1, C_Container.GetContainerNumSlots(bag) or 0 do
+            local info = C_Container.GetContainerItemInfo(bag, slotIdx)
+            local id = info and info.itemID
+            if id then
+                local name = info.itemName or (C_Item and C_Item.GetItemNameByID and C_Item.GetItemNameByID(id))
+                local hit = name and ((match == "suffix" and name:sub(-#base) == base) or name:sub(1, #base) == base)
+                if hit and (not best or id > best) then best = id end
+            end
+        end
+    end
+    return best and ("item:" .. best) or nil
+end
+
+local function ChoiceKnown(ch)
+    if ch.item then return FindItem(ch.item, ch.match) ~= nil end -- poisons, soulstones: only if in your bags
+    return KnowsSpell(ch.single or "") or (ch.group and KnowsSpell(ch.group))
+end
+
+-- The pick for one person: personal pick > tank pick > class pick
+local function PickFor(slot, unit)
+    local cfg = Cfg(slot)
+    if slot.kind ~= "unit" then return cfg.self, "you" end
+    local name = safe(UnitName(unit))
+    local mine = name and db.personal and db.personal[name] and db.personal[name][slot.key]
+    if mine then return mine, "person" end
+    if IsTank(unit) and cfg.TANK and cfg.TANK ~= "class" then return cfg.TANK, "tank" end
+    if IsHealer(unit) and cfg.HEALER and cfg.HEALER ~= "class" then return cfg.HEALER, "healer" end
+    local cls = ClassOf(unit)
+    return cls and cfg[cls] or "none", "class"
+end
+
+-- Turn a pick into something castable now, falling back to what you know
+local function Resolve(slot, pickId, cls)
+    if not pickId or pickId == "none" then return nil end
+    local ch = ChoiceById(slot, pickId)
+    if ch and ChoiceKnown(ch) and not Blocked(slot, cls, ch.id) then return ch end
+    for _, other in ipairs(slot.choices) do
+        if ChoiceKnown(other) and not Blocked(slot, cls, other.id) then return other end
+    end
+end
+
+local function AuraLeft(unit, names, filter)
+    for _, n in ipairs(names) do
+        if n then
+            local aura = FindAuraByName(unit, n, filter)
+            if aura then
+                local exp = safe(aura.expirationTime)
+                if exp and exp > 0 then return exp - GetTime(), n end
+                return math.huge, n
+            end
+        end
+    end
+end
+
+-- Seconds left on a weapon enchant, or nil if none; false if no weapon to enchant
+local function WeaponEnchantLeft(invSlot)
+    if not GetInventoryItemLink("player", invSlot) then return false end
+    if invSlot == 17 and OffhandHasWeapon and not OffhandHasWeapon() then return false end
+    if GetWeaponEnchantInfo then
+        local hasMH, mhMs, _, _, hasOH, ohMs = GetWeaponEnchantInfo()
+        if invSlot == 16 then return hasMH and (mhMs or 0) / 1000 or nil end
+        return hasOH and (ohMs or 0) / 1000 or nil
+    end
+    return nil
+end
+
+local function SpellFor(ch)
+    if ch.group and db.groupBuffs and InGroup() and KnowsSpell(ch.group) then return ch.group end
+    if ch.single and KnowsSpell(ch.single) then return ch.single end
+    return ch.group
+end
+
+local function CanCast(spell, unit)
+    if C_Spell and C_Spell.IsSpellUsable then
+        local ok, usable = pcall(C_Spell.IsSpellUsable, spell)
+        if ok and usable == false then return false end
+    end
+    if unit and C_Spell and C_Spell.IsSpellInRange and not UnitIsUnit(unit, "player") then
+        local ok, inRange = pcall(C_Spell.IsSpellInRange, spell, unit)
+        if ok and inRange == false then return false end
+    end
+    return true
+end
+
+-- What one person still needs from your class's buffs.
+-- Returns a list of { status = "missing"|"low", left, label, icon, action }
+local function NeedsFor(unit)
+    local out = {}
+    local isMe = UnitIsUnit(unit, "player")
+    local cls = ClassOf(unit)
+    for _, slot in ipairs(BUFF_SLOTS[MyClass()] or {}) do
+        if slot.kind == "unit" or isMe then
+            local ch = Resolve(slot, (PickFor(slot, unit)), cls)
+            if ch then
+                local status, left, action
+                if slot.kind == "weapon" then
+                    local l = WeaponEnchantLeft(slot.slot)
+                    if l ~= false then
+                        if not l then status = "missing" elseif l <= db.warnSeconds then status, left = "low", l end
+                        if status then
+                            if ch.item then
+                                local item = FindItem(ch.item)
+                                if item then action = { type = "item", item = item, slot = slot.slot, label = ch.name } end
+                            elseif CanCast(ch.single) then
+                                action = { type = "spell", spell = ch.single, unit = "player", label = ch.name }
+                            end
+                        end
+                    end
+                else
+                    local filter = slot.mine and "HELPFUL|PLAYER" or "HELPFUL"
+                    local l = AuraLeft(unit, ch.aura and { ch.aura } or { ch.single, ch.group }, filter)
+                    if not l then status = "missing" elseif l <= db.warnSeconds then status, left = "low", l end
+                    if status then
+                        if ch.item then
+                            local item = FindItem(ch.item, ch.match)
+                            local id = item and tonumber(item:match("%d+"))
+                            local onCD = false
+                            if id and C_Container and C_Container.GetItemCooldown then
+                                local start, dur = C_Container.GetItemCooldown(id)
+                                onCD = (start or 0) > 0 and (dur or 0) > 1.5
+                            end
+                            if item and not onCD then
+                                action = { type = "item", item = item, unit = unit, label = ch.name }
+                            end
+                        else
+                            local spell = SpellFor(ch)
+                            if spell and CanCast(spell, unit) then
+                                action = { type = "spell", spell = spell, unit = unit, label = spell }
+                            end
+                        end
+                    end
+                end
+                if status then
+                    out[#out + 1] = { status = status, left = left, slot = slot, choice = ch, action = action,
+                                      icon = ch.item and 136064 or SpellIcon(ch.single or ch.group) }
+                end
+            end
+        end
+    end
+    -- Extra buffs you added yourself
+    for i, g in ipairs(db.buffs or {}) do
+        if not g.self or isMe then
+            local known
+            for _, n in ipairs(g) do if KnowsSpell(n) then known = known or n end end
+            if known then
+                local l = AuraLeft(unit, g, g.mine and "HELPFUL|PLAYER" or "HELPFUL")
+                local status = (not l and "missing") or (l <= db.warnSeconds and "low") or nil
+                if status then
+                    local spell = (g.cast and KnowsSpell(g.cast) and g.cast) or known
+                    out[#out + 1] = { status = status, left = l, extra = i, icon = SpellIcon(spell),
+                        action = CanCast(spell, unit) and { type = "spell", spell = spell, unit = unit, label = spell } or nil }
+                end
+            end
+        end
+    end
+    return out
+end
+
+local function RezSpell()
+    for _, s in ipairs(REZ_SPELLS) do
+        if KnowsSpell(s) then return s end
+    end
+end
+
+local function SetSecureAction(btn, action)
+    if action then
+        btn:SetAttribute("type1", action.type)
+        btn:SetAttribute("spell", action.spell)
+        btn:SetAttribute("item", action.item)
+        btn:SetAttribute("unit", action.unit)
+        btn:SetAttribute("target-slot", action.slot)
+    else
+        btn:SetAttribute("type1", nil)
+        btn:SetAttribute("spell", nil)
+        btn:SetAttribute("item", nil)
+        btn:SetAttribute("target-slot", nil)
+    end
+end
+
+local function ArmCatcher(ov, action, who)
+    local c = ov.catcher
+    if not c or InCombatLockdown() then return end
+    local unit = FrameUnit(ov.frame)
+    c.unit = unit
+    if action and unit and db.clickBadges then
+        local a = action
+        if a.unit and a.unit ~= "player" and not a.slot then
+            a = { type = a.type, spell = a.spell, item = a.item, unit = unit, label = a.label } -- the frame's own unit token
+        end
+        SetSecureAction(c, a)
+        c.label, c.who = a.label, who
+        c:EnableMouse(true)
+    else
+        SetSecureAction(c, nil)
+        c.label, c.who = nil, nil
+        c:EnableMouse(false)
+    end
+end
+
+function UI.UpdateBuffButton(action)
+    local b = UI.buffButton
+    if not b or InCombatLockdown() then return end
+    if action then
+        SetSecureAction(b, action)
+        b.icon:SetTexture(action.icon or SpellIcon(action.spell))
+        local short = (action.label or ""):gsub("^Greater Blessing of ", "G. "):gsub("^Blessing of ", "")
+        b.label:SetText(short .. " > " .. action.who)
+        b.count:SetText(action.more > 0 and ("+" .. action.more) or "")
+        b.action = action
+        if db.buffButton then b:Show() else b:Hide() end
+    else
+        SetSecureAction(b, nil)
+        b.action = nil
+        b:Hide()
+    end
+end
+
+local function DisarmForCombat()
+    for _, ov in pairs(hooked) do
+        if ov.catcher then
+            pcall(function()
+                SetSecureAction(ov.catcher, nil)
+                ov.catcher:EnableMouse(false)
+                ov.catcher.label = nil
+            end)
+        end
+    end
+    if UI.buffButton then
+        pcall(function()
+            SetSecureAction(UI.buffButton, nil)
+            UI.buffButton.action = nil
+            UI.buffButton:Hide()
+        end)
+    end
+end
+
+local function SetBadge(ov, kind, iconTex, left)
+    local badge = ov.badge
+    if not kind then HideAnim(badge) return end
+    badge.icon:SetTexture(iconTex)
+    if kind == "dead" then
+        badge.ring:SetColorTexture(0.6, 0.6, 0.6, 1)
+        badge.icon:SetDesaturated(false)
+        badge.timer:SetText("")
+    elseif kind == "missing" then
+        badge.ring:SetColorTexture(1, 0.1, 0.1, 1)
+        badge.icon:SetDesaturated(true)
+        badge.timer:SetText("")
+    else
+        badge.ring:SetColorTexture(1, 0.82, 0, 1)
+        badge.icon:SetDesaturated(false)
+        badge.timer:SetText(math.ceil((left or 0) / 60) .. "m")
+    end
+    ShowAnim(badge)
+end
+
+local function CheckBuffs()
+    if InCombatLockdown() then return end -- aura timers are hidden in combat
+    local rez = RezSpell()
+    local queue = { rez = {}, missing = {}, low = {} }
+
+    for _, unit in ipairs(BuffUnits()) do
+        local key = safe(UnitGUID(unit)) or unit
+        local label = UnitLabel(unit)
+        local connected = UnitIsConnected(unit)
+        local dead = connected and UnitIsDeadOrGhost(unit)
+
+        -- Deaths
+        if dead and not deadState[key] and db.deaths and not UnitIsUnit(unit, "player") then
+            local msg = label .. " is dead" .. (rez and (" - " .. rez .. " them") or "")
+            if db.chat then Print("|cffaaaaaa" .. msg .. "|r") end
+            QueueWarn("dead", "Dead: ", label, 0.8, 0.8, 0.8)
+        end
+        deadState[key] = dead or nil
+
+        local needs = {}
+        if connected and not dead and UnitIsVisible(unit) then needs = NeedsFor(unit) end
+
+        -- Warnings when something drops off
+        local now = {}
+        for _, n in ipairs(needs) do
+            local nkey = key .. ":" .. (n.slot and n.slot.key or ("extra" .. n.extra))
+            now[nkey] = n.status
+            local prev = buffState[nkey]
+            if n.status ~= prev then
+                local who = UnitIsUnit(unit, "player") and "you" or label
+                local name = (n.choice and n.choice.name) or (n.action and n.action.label) or "A buff"
+                if n.status == "missing" and prev == "low" then
+                    if db.chat then Print("|cffff5555" .. name .. " faded from " .. who .. "|r") end
+                    QueueWarn("buff", "Rebuff: ", label)
+                elseif n.status == "low" and db.chat then
+                    Print("|cffffd100" .. name .. " on " .. who .. " runs out in " .. math.ceil((n.left or 0) / 60) .. " min|r")
+                end
+            end
+        end
+        for k in pairs(buffState) do
+            if k:sub(1, #key + 1) == key .. ":" and not now[k] then buffState[k] = nil end
+        end
+        for k, v in pairs(now) do buffState[k] = v end
+
+        -- Worst need decides the badge; every castable need goes in the queue
+        local worst
+        for _, n in ipairs(needs) do
+            if not worst or (n.status == "missing" and worst.status ~= "missing") then worst = n end
+            if n.action then
+                local a = n.action
+                a.icon = n.icon
+                a.unit = a.unit or nil
+                local list = n.status == "missing" and queue.missing or queue.low
+                list[#list + 1] = { action = a, who = label }
+            end
+        end
+
+        local rezAction
+        if dead and rez and not UnitIsUnit(unit, "player") then
+            rezAction = { type = "spell", spell = rez, unit = unit, label = rez, icon = SpellIcon(rez) }
+            if CanCast(rez, unit) then queue.rez[#queue.rez + 1] = { action = rezAction, who = label } end
+        end
+
+        for _, ov in ipairs(OverlaysForUnit(unit)) do
+            if not ov.badge.testing then
+                if dead and db.deaths and not UnitIsUnit(unit, "player") then
+                    SetBadge(ov, "dead", rez and SpellIcon(rez) or "Interface\\TargetingFrame\\UI-TargetingFrame-Skull")
+                    ArmCatcher(ov, rezAction, label)
+                elseif worst and db.buffBadges then
+                    SetBadge(ov, worst.status, worst.icon, worst.left)
+                    ArmCatcher(ov, worst.action, label)
+                else
+                    SetBadge(ov, nil)
+                    ArmCatcher(ov, nil)
+                end
+            end
+        end
+    end
+
+    -- Buff button: rez first, then missing buffs, then ones about to run out
+    local all = {}
+    for _, k in ipairs({ "rez", "missing", "low" }) do
+        for _, e in ipairs(queue[k]) do all[#all + 1] = e end
+    end
+    local first = all[1]
+    if first then
+        local a = first.action
+        a.who = first.who
+        a.more = #all - 1
+        UI.UpdateBuffButton(a)
+    else
+        UI.UpdateBuffButton(nil)
+    end
+end
+
+---------------------------------------------------------------------------
+-- On-the-fly choices: right-click a portrait (or the buff button, or a badge)
+---------------------------------------------------------------------------
+local function ClassName(cls)
+    return (LOCALIZED_CLASS_NAMES_MALE and LOCALIZED_CLASS_NAMES_MALE[cls]) or (cls:sub(1, 1) .. cls:sub(2):lower())
+end
+
+local function PickLabel(slot, id)
+    if id == "none" then return "Off" end
+    if id == "class" then return "Same as class" end
+    local ch = ChoiceById(slot, id)
+    if not ch then return "?" end
+    if #slot.choices == 1 then return "On" end
+    return ch.name
+end
+
+local function AfterChange()
+    wipe(buffState)
+    if UI.RefreshPanel then try(UI.RefreshPanel) end
+    try(CheckBuffs)
+end
+
+function UI.FillPersonMenu(root, unit)
+    local name = safe(UnitName(unit))
+    local cls = ClassOf(unit)
+    if not name or not cls then return false end
+    local slots = {}
+    for _, slot in ipairs(BUFF_SLOTS[MyClass()] or {}) do
+        if slot.kind == "unit" then slots[#slots + 1] = slot end
+    end
+    if #slots == 0 then return false end
+    db.personal = db.personal or {}
+
+    for _, slot in ipairs(slots) do
+        local cfg = Cfg(slot)
+        local current, from = PickFor(slot, unit)
+        local sub = root:CreateButton(slot.label .. ": " .. PickLabel(slot, current)
+            .. (from == "person" and " (just them)" or from == "tank" and " (tank)" or from == "healer" and " (healer)" or ""))
+
+        sub:CreateTitle("Just " .. name)
+        local function personal() return db.personal[name] and db.personal[name][slot.key] end
+        sub:CreateRadio("Use " .. ClassName(cls) .. " setting", function() return personal() == nil end, function()
+            if db.personal[name] then db.personal[name][slot.key] = nil end
+            if db.personal[name] and next(db.personal[name]) == nil then db.personal[name] = nil end
+            AfterChange()
+        end)
+        for _, ch in ipairs(slot.choices) do
+            if not Blocked(slot, cls, ch.id) then
+                sub:CreateRadio(PickLabel(slot, ch.id), function() return personal() == ch.id end, function()
+                    db.personal[name] = db.personal[name] or {}
+                    db.personal[name][slot.key] = ch.id
+                    AfterChange()
+                end)
+            end
+        end
+        sub:CreateRadio("Off", function() return personal() == "none" end, function()
+            db.personal[name] = db.personal[name] or {}
+            db.personal[name][slot.key] = "none"
+            AfterChange()
+        end)
+
+        sub:CreateDivider()
+        sub:CreateTitle("All " .. ClassName(cls) .. "s")
+        for _, ch in ipairs(slot.choices) do
+            if not Blocked(slot, cls, ch.id) then
+                sub:CreateRadio(PickLabel(slot, ch.id), function() return cfg[cls] == ch.id end, function()
+                    cfg[cls] = ch.id; AfterChange()
+                end)
+            end
+        end
+        sub:CreateRadio("Off", function() return cfg[cls] == "none" end, function()
+            cfg[cls] = "none"; AfterChange()
+        end)
+    end
+    return true
+end
+
+function UI.OpenPersonMenu(owner, unit)
+    if not (MenuUtil and MenuUtil.CreateContextMenu) or not unit or not UnitExists(unit) then return end
+    MenuUtil.CreateContextMenu(owner, function(_, root)
+        root:CreateTitle("PartyWatch: " .. (safe(UnitName(unit)) or "?"))
+        if not UI.FillPersonMenu(root, unit) then
+            root:CreateTitle("No buffs to choose for this character")
+        end
+    end)
+end
+
+function UI.HookUnitMenus()
+    if UI.menusHooked or not (Menu and Menu.ModifyMenu) then return end
+    UI.menusHooked = true
+    for _, which in ipairs({ "SELF", "PARTY", "RAID_PLAYER", "PLAYER", "TARGET", "RAID", "FRIEND" }) do
+        pcall(Menu.ModifyMenu, "MENU_UNIT_" .. which, function(_, root, contextData)
+            local unit = contextData and contextData.unit
+            if not unit or not UnitCanAssist("player", unit) then return end
+            local has = false
+            for _, slot in ipairs(BUFF_SLOTS[MyClass()] or {}) do if slot.kind == "unit" then has = true end end
+            if not has then return end
+            root:CreateDivider()
+            local sub = root:CreateButton("|cff33ff99PartyWatch|r buffs")
+            try(UI.FillPersonMenu, sub, unit)
+        end)
+    end
+end
+
+---------------------------------------------------------------------------
+-- Refresh
+---------------------------------------------------------------------------
+local function UpdateUnit(unit)
+    try(UpdateDebuff, unit)
+    try(UpdateHots, unit)
+end
+
+---------------------------------------------------------------------------
+-- 6. Low health and low mana (display only: the game evaluates the numbers)
+---------------------------------------------------------------------------
+local curves = {}
+local function ThresholdCurve(kind, pct, r, g, b)
+    local c = curves[kind]
+    if c and c.pct == pct then return c.curve end
+    if not (C_CurveUtil and C_CurveUtil.CreateColorCurve and CreateColor) then return nil end
+    local ok, curve = pcall(function()
+        local cv = C_CurveUtil.CreateColorCurve()
+        if cv.SetType and Enum and Enum.LuaCurveType then cv:SetType(Enum.LuaCurveType.Step) end
+        cv:AddPoint(0, CreateColor(r, g, b, 1))          -- below the line: visible
+        cv:AddPoint(pct / 100, CreateColor(r, g, b, 0))  -- at or above: hidden
+        cv:AddPoint(1, CreateColor(r, g, b, 0))
+        return cv
+    end)
+    if not ok then return nil end
+    curves[kind] = { pct = pct, curve = curve }
+    return curve
+end
+
+local function UpdateVitals()
+    local hpCurve = db.lowHealth and UnitHealthPercent and ThresholdCurve("hp", db.lowHealthPct, 1, 0, 0)
+    local mpCurve = db.lowMana and UnitPowerPercent and ThresholdCurve("mp", db.lowManaPct, 1, 1, 1)
+    for frame, ov in pairs(hooked) do
+        local unit = FrameUnit(frame)
+        local live = unit and frame:IsVisible() and UnitExists(unit) and UnitIsConnected(unit)
+            and not UnitIsDeadOrGhost(unit) and UnitCanAssist("player", unit)
+        -- low health ring
+        if ov.lowhp and not ov.lowhp.testing then
+            local shown = false
+            if live and hpCurve then
+                shown = pcall(function()
+                    local col = UnitHealthPercent(unit, false, hpCurve)
+                    ov.lowhp.tex:SetVertexColor(col:GetRGBA())
+                end)
+            end
+            if shown then ShowAnim(ov.lowhp) else HideAnim(ov.lowhp) end
+        end
+        -- low mana icon
+        if ov.mana and not ov.manaTesting then
+            local shown = false
+            if live and mpCurve then
+                local ptype = safe(UnitPowerType(unit))
+                if ptype == nil or ptype == 0 then
+                    shown = pcall(function()
+                        local col = UnitPowerPercent(unit, 0, false, mpCurve)
+                        ov.mana:SetVertexColor(col:GetRGBA())
+                    end)
+                end
+            end
+            if not shown then ov.mana:SetVertexColor(1, 1, 1, 0) end
+        end
+    end
+end
+
+-- After combat: who is low on mana (numbers are readable again)
+local function ReportMana()
+    if not db.manaChat or not InGroup() then return end
+    local low = {}
+    for _, unit in ipairs(GroupUnits()) do
+        local max = safe(UnitPowerMax(unit, 0))
+        local cur = safe(UnitPower(unit, 0))
+        if max and cur and max > 0 and safe(UnitPowerType(unit)) == 0 and not UnitIsDeadOrGhost(unit) then
+            local pct = math.floor(cur / max * 100 + 0.5)
+            if pct < db.lowManaPct then low[#low + 1] = { label = UnitLabel(unit), pct = pct } end
+        end
+    end
+    if #low == 0 then return end
+    table.sort(low, function(a, b) return a.pct < b.pct end)
+    local parts = {}
+    for _, e in ipairs(low) do parts[#parts + 1] = e.label .. " " .. e.pct .. "%" end
+    Print("|cff4fa3ffLow mana:|r " .. table.concat(parts, ", "))
+end
+
+-- Tell the group who you're rezzing so two healers don't rez the same person
+local function AnnounceRez(target, spellID)
+    if not db.rezAnnounce or not InGroup() then return end
+    target = safe(target)
+    if not target or target == "" then return end
+    local name = C_Spell and C_Spell.GetSpellName and safe(C_Spell.GetSpellName(spellID))
+    local isRez = false
+    for _, r in ipairs(REZ_SPELLS) do if r == name then isRez = true end end
+    if not isRez then return end
+    local channel = (IsInRaid() and "RAID") or "PARTY"
+    if IsInGroup and LE_PARTY_CATEGORY_INSTANCE and IsInGroup(LE_PARTY_CATEGORY_INSTANCE) then channel = "INSTANCE_CHAT" end
+    local msg = "Resurrecting " .. target .. " (" .. name .. ")"
+    local send = (C_ChatInfo and C_ChatInfo.SendChatMessage) or SendChatMessage
+    if send then pcall(send, msg, channel) end
+end
+
+local function RefreshAll()
+    HookFrames()
+    for _, ov in pairs(hooked) do try(SyncNative, ov) end
+    for _, unit in ipairs(GroupUnits()) do
+        UpdateUnit(unit)
+        try(UpdateAggro, unit)
+    end
+    try(CheckBuffs)
+    try(UpdateRange)
+end
+
+local function FastTick()
+    for _, unit in ipairs(GroupUnits()) do try(UpdateAggro, unit) end
+    try(UpdateRange)
+    try(UpdateVitals)
+end
+
+local function IsGroupUnit(unit)
+    return unit == "player" or unit == "target" or unit == "focus"
+        or (unit and (unit:match("^party%d$") or unit:match("^raid%d+$"))) ~= nil
+end
+
+---------------------------------------------------------------------------
+-- Events
+---------------------------------------------------------------------------
+for _, e in ipairs({ "ADDON_LOADED", "PLAYER_LOGIN", "PLAYER_ENTERING_WORLD", "GROUP_ROSTER_UPDATE",
+                     "PLAYER_REGEN_ENABLED", "PLAYER_REGEN_DISABLED", "UNIT_AURA",
+                     "UNIT_THREAT_SITUATION_UPDATE", "SPELLS_CHANGED", "PLAYER_ROLES_ASSIGNED", "PLAYER_TARGET_CHANGED", "PLAYER_FOCUS_CHANGED", "UNIT_SPELLCAST_SENT" }) do
+    pcall(PW.RegisterEvent, PW, e)
+end
+
+PW:SetScript("OnEvent", function(self, event, arg1, ...)
+    if event == "ADDON_LOADED" then
+        if arg1 ~= ADDON then return end
+        PartyWatchDB = PartyWatchDB or {}
+        db = PartyWatchDB
+        for k, v in pairs(DEFAULTS) do
+            if db[k] == nil then db[k] = v end
+        end
+        -- 1.6: class buffs moved to the new buff catalog; the old list
+        -- becomes "extra buffs" and starts empty
+        if (db.version or 0) < 16 then
+            db.buffs = {}
+            db.blessByClass = nil
+            db.version = 16
+        end
+        db.buffs = db.buffs or {}
+        db.personal = db.personal or {}
+        db.classBuffs = db.classBuffs or {}
+        self:UnregisterEvent("ADDON_LOADED")
+    elseif event == "PLAYER_LOGIN" then
+        try(UI.BuildSettings)
+        try(UI.BuildMinimapButton)
+        try(UI.HookUnitMenus)
+        C_Timer.After(3, function() try(ApplyBuiltinDefaults) end)
+        try(UI.BuildBuffButton)
+        RefreshAll()
+        C_Timer.NewTicker(1, function() try(CheckBuffs) end)
+        C_Timer.NewTicker(0.25, FastTick)
+    elseif event == "UNIT_AURA" then
+        if IsGroupUnit(arg1) then UpdateUnit(arg1) end
+    elseif event == "UNIT_SPELLCAST_SENT" then
+        local _, unit, target, _, spellID = event, arg1, select(1, ...)
+        if arg1 == "player" then try(AnnounceRez, target, spellID) end
+    elseif event == "PLAYER_TARGET_CHANGED" or event == "PLAYER_FOCUS_CHANGED" then
+        local u = event == "PLAYER_TARGET_CHANGED" and "target" or "focus"
+        HookFrames()
+        if UnitExists(u) then UpdateUnit(u) else
+            for _, ov in ipairs({ hooked[TargetFrame], hooked[FocusFrame] }) do
+                if ov then HideAnim(ov.glow) end
+            end
+        end
+        try(CheckBuffs)
+    elseif event == "UNIT_THREAT_SITUATION_UPDATE" then
+        if IsGroupUnit(arg1) then try(UpdateAggro, arg1) end
+    elseif event == "PLAYER_REGEN_DISABLED" then
+        DisarmForCombat()
+        threatSeen.readable, threatSeen.hidden = 0, 0
+    elseif event == "PLAYER_REGEN_ENABLED" then
+        if db.aggroReport and (threatSeen.readable + threatSeen.hidden) > 0 then
+            if threatSeen.hidden > 0 and threatSeen.readable == 0 then
+                Print("aggro test: threat was |cffffd100hidden|r last fight - the red ring used the game-drawn route (no sound or text, ring only).")
+            elseif threatSeen.hidden == 0 then
+                Print("aggro test: threat was |cff00ff00readable|r last fight - full warnings with sound work.")
+            else
+                Print("aggro test: threat was readable " .. threatSeen.readable .. " times and hidden " .. threatSeen.hidden .. " times last fight.")
+            end
+        end
+        for _, unit in ipairs(GroupUnits()) do try(UpdateAggro, unit) end
+        C_Timer.After(0.2, RefreshAll)
+        C_Timer.After(1.5, function() try(ReportMana) end)
+    else
+        C_Timer.After(0.2, RefreshAll)
+    end
+end)
+
+---------------------------------------------------------------------------
+-- Cure reminder on hover
+---------------------------------------------------------------------------
+local BUTTON_NAMES = {
+    LeftButton = "Left Click", Button1 = "Left Click",
+    RightButton = "Right Click", Button2 = "Right Click",
+    MiddleButton = "Middle Click", Button3 = "Middle Click",
+    Button4 = "Mouse 4", Button5 = "Mouse 5",
+}
+
+-- spell name -> "Shift-Left Click", read from the game's Click Casting setup
+local function ClickBindings()
+    local out = {}
+    if not (C_ClickBindings and C_ClickBindings.GetProfileInfo) then return out end
+    local ok, list = pcall(C_ClickBindings.GetProfileInfo)
+    if not ok or type(list) ~= "table" then return out end
+    for _, b in ipairs(list) do
+        if b.type == 1 and b.actionID and b.button then -- 1 = spell
+            local name = C_Spell and C_Spell.GetSpellName and C_Spell.GetSpellName(b.actionID)
+            if name then
+                local mods = (GetStringFromModifiers and b.modifiers and GetStringFromModifiers(b.modifiers)) or ""
+                local btn = BUTTON_NAMES[b.button] or b.button
+                local text = (mods ~= "" and (mods .. "-") or "") .. btn
+                out[name] = out[name] and (out[name] .. " or " .. text) or text
+            end
+        end
+    end
+    return out
+end
+
+local function KnownCures()
+    local list = {}
+    for _, c in ipairs(CURES) do
+        if KnowsSpell(c[1]) then list[#list + 1] = c end
+    end
+    return list
+end
+
+local function CuresFor(c)
+    local t = {}
+    for _, kind in ipairs(CURE_TYPES) do if c[kind] then t[#t + 1] = kind end end
+    return table.concat(t, ", ")
+end
+
+function UI.AddCureTip(frame)
+    if not db.cureTip then return end
+    local ov = hooked[frame]
+    if not ov or not ov.glow:IsShown() or ov.glow.testing then return end
+    local cures = KnownCures()
+    if #cures == 0 then return end
+
+    if not GameTooltip:IsOwned(frame) or not GameTooltip:IsShown() then
+        GameTooltip:SetOwner(frame, "ANCHOR_RIGHT")
+        UI.tipOwner = frame
+    end
+    local binds = ClickBindings()
+    local dtype = ov.dispelType
+    GameTooltip:AddLine(" ")
+    GameTooltip:AddLine("Cure with" .. (dtype and (" (" .. dtype .. ")") or "") .. ":", 1, 0.82, 0)
+    local shown = 0
+    for _, c in ipairs(cures) do
+        if not dtype or c[dtype] then
+            local key = binds[c[1]]
+            if key then
+                GameTooltip:AddDoubleLine(key, c[1], 0.2, 1, 0.2, 1, 1, 1)
+            else
+                GameTooltip:AddDoubleLine("not bound", c[1], 1, 0.3, 0.3, 0.7, 0.7, 0.7)
+            end
+            if not dtype then
+                GameTooltip:AddLine("   removes " .. CuresFor(c), 0.6, 0.6, 0.6)
+            end
+            shown = shown + 1
+        end
+    end
+    if shown == 0 then GameTooltip:AddLine("none of your cures remove " .. dtype, 1, 0.3, 0.3) end
+    GameTooltip:Show()
+end
+
+---------------------------------------------------------------------------
+-- Settings screen (Options > AddOns > PartyWatch)
+---------------------------------------------------------------------------
+local AddGroup, RunTest -- defined further down
+
+function UI.BuildSettings()
+    if UI.panel then return end
+    local refreshers = {}
+    local cur          -- the frame the helpers below build on
+    local W = 600      -- content width
+    local L = 20       -- left margin
+    local GOLD = { 1, 0.82, 0 }
+
+    local function Text(font, text, ...)
+        local fs = cur:CreateFontString(nil, "ARTWORK", font)
+        fs:SetPoint(...)
+        fs:SetText(text)
+        fs:SetJustifyH("LEFT")
+        return fs
+    end
+
+    local function Tip(frame, title, body)
+        frame:SetScript("OnEnter", function(self)
+            GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+            GameTooltip:AddLine(title, 1, 1, 1)
+            if body then GameTooltip:AddLine(body, nil, nil, nil, true) end
+            GameTooltip:Show()
+        end)
+        frame:SetScript("OnLeave", GameTooltip_Hide)
+    end
+
+    -- Page title with a short line under it
+    local function PageHeader(title, subtitle)
+        Text("GameFontNormalHuge", title, "TOPLEFT", L - 4, -16)
+        local st = Text("GameFontHighlight", subtitle, "TOPLEFT", L - 4, -44)
+        st:SetWidth(W)
+        st:SetTextColor(0.85, 0.85, 0.85)
+    end
+
+    -- Gold section title with a faint rule under it. Returns the y below it.
+    local function Section(title, y)
+        Text("GameFontNormalLarge", title, "TOPLEFT", L, y)
+        local line = cur:CreateTexture(nil, "ARTWORK")
+        line:SetColorTexture(GOLD[1], GOLD[2], GOLD[3], 0.25)
+        line:SetSize(W, 1)
+        line:SetPoint("TOPLEFT", L, y - 20)
+        return y - 30
+    end
+
+    -- Checkbox with its explanation printed underneath. Returns the y below it.
+    local function Option(key, label, desc, y, x)
+        x = x or L + 4
+        local cb = CreateFrame("CheckButton", nil, cur, "UICheckButtonTemplate")
+        cb:SetPoint("TOPLEFT", x, y)
+        cb:SetSize(26, 26)
+        local text = cb.Text or cb.text
+        if text then
+            text:SetText(label)
+            text:SetFontObject("GameFontNormal")
+            text:SetTextColor(1, 1, 1)
+        end
+        cb:SetScript("OnClick", function(self)
+            db[key] = self:GetChecked() and true or false
+            PlaySound(self:GetChecked() and 856 or 857)
+            if UI.UpdateMinimap then UI.UpdateMinimap() end
+            AfterChange()
+            RefreshAll()
+        end)
+        refreshers[#refreshers + 1] = function() cb:SetChecked(db[key] and true or false) end
+        local d
+        if desc then
+            d = Text("GameFontHighlightSmall", desc, "TOPLEFT", x + 30, y - 24)
+            d:SetWidth(W - (x - L) - 40)
+            d:SetTextColor(0.7, 0.7, 0.7)
+        end
+        return y - (desc and 46 or 30), cb
+    end
+
+    local function Button(text, w, ...)
+        local b = CreateFrame("Button", nil, cur, "UIPanelButtonTemplate")
+        b:SetSize(w, 24)
+        b:SetText(text)
+        b:SetPoint(...)
+        return b
+    end
+
+    local function Box(w, numeric)
+        local e = CreateFrame("EditBox", nil, cur, "InputBoxTemplate")
+        e:SetSize(w, 20)
+        e:SetAutoFocus(false)
+        if numeric then e:SetNumeric(true) end
+        e:SetScript("OnEscapePressed", function(self) self:ClearFocus() end)
+        return e
+    end
+
+    -- "-  35%  +" number picker placed to the right of an option
+    local function Stepper(key, minV, maxV, step, fmt, ...)
+        local minus = Button("-", 24, ...)
+        local val = cur:CreateFontString(nil, "ARTWORK", "GameFontHighlightLarge")
+        val:SetPoint("LEFT", minus, "RIGHT", 6, 0)
+        val:SetWidth(56)
+        val:SetJustifyH("CENTER")
+        local plus = Button("+", 24, "LEFT", val, "RIGHT", 6, 0)
+        local function Refresh() val:SetText(fmt(db[key])) end
+        local function Bump(d)
+            db[key] = math.max(minV, math.min(maxV, (db[key] or minV) + d))
+            PlaySound(856)
+            Refresh()
+            AfterChange()
+            if key == "speakPartyPct" and UI.reapplyPartyPct then UI.reapplyPartyPct() end
+        end
+        minus:SetScript("OnClick", function() Bump(IsShiftKeyDown() and -step * 4 or -step) end)
+        plus:SetScript("OnClick", function() Bump(IsShiftKeyDown() and step * 4 or step) end)
+        refreshers[#refreshers + 1] = Refresh
+        return minus
+    end
+
+    -- A button that steps through a list: left-click forward, right-click back
+    local function Cycler(w, getOptions, getValue, setValue, labelFor, ...)
+        local b = Button("", w, ...)
+        b:SetHeight(22)
+        b:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+        local function Refresh()
+            b:SetText(labelFor(getValue()))
+            b:SetEnabled(#getOptions() > 1)
+        end
+        b:SetScript("OnClick", function(_, mouse)
+            local opts, v, idx = getOptions(), getValue(), 1
+            for k, o in ipairs(opts) do if o == v then idx = k end end
+            idx = mouse == "RightButton" and ((idx - 2) % #opts + 1) or (idx % #opts + 1)
+            setValue(opts[idx])
+            PlaySound(856)
+            AfterChange()
+            Refresh()
+        end)
+        refreshers[#refreshers + 1] = Refresh
+        return b
+    end
+
+    -- Name box with a "Me" button (tank / healer)
+    local function NameField(key, label, desc, y)
+        local lbl = Text("GameFontNormal", label, "TOPLEFT", L + 8, y - 4)
+        lbl:SetTextColor(1, 1, 1)
+        lbl:SetWidth(70)
+        local box = Box(140)
+        box:SetPoint("TOPLEFT", L + 84, y)
+        local me = Button("Me", 44, "LEFT", box, "RIGHT", 8, 0)
+        local clear = Button("Clear", 56, "LEFT", me, "RIGHT", 4, 0)
+        local d = Text("GameFontHighlightSmall", desc, "TOPLEFT", L + 84, y - 24)
+        d:SetWidth(W - 90)
+        d:SetTextColor(0.7, 0.7, 0.7)
+        local function Save(self)
+            local name = strtrim(self:GetText() or "")
+            db[key] = name ~= "" and name or nil
+            self:ClearFocus()
+            AfterChange(); RefreshAll()
+        end
+        box:SetScript("OnEnterPressed", Save)
+        box:SetScript("OnEditFocusLost", Save)
+        me:SetScript("OnClick", function() db[key] = UnitName("player"); box:SetText(db[key]); AfterChange(); RefreshAll() end)
+        clear:SetScript("OnClick", function() db[key] = nil; box:SetText(""); AfterChange(); RefreshAll() end)
+        refreshers[#refreshers + 1] = function() box:SetText(db[key] or "") end
+        return y - 50
+    end
+
+    local function OpenCat(cat)
+        if cat and Settings and Settings.OpenToCategory then
+            Settings.OpenToCategory(cat.GetID and cat:GetID() or cat.ID)
+        end
+    end
+
+    local function NewPage(name, parent)
+        local page = CreateFrame("Frame")
+        page.name = name
+        page.parent = parent
+        cur = page
+        return page
+    end
+
+    local version = (C_AddOns and C_AddOns.GetAddOnMetadata and C_AddOns.GetAddOnMetadata(ADDON, "Version")) or ""
+
+    -----------------------------------------------------------------------
+    -- Home
+    -----------------------------------------------------------------------
+    local home = NewPage("PartyWatch")
+    UI.panel = home
+    PageHeader("PartyWatch  |cff888888" .. version .. "|r",
+        "Healing help on Blizzard's own party, raid and target frames.")
+
+    local y = Section("Getting started", -80)
+    local steps = {
+        { "1", "Put your heals and cures on mouse clicks", "Click Casting", function() UI.OpenClickCasting() end },
+        { "2", "Pick a key for the buff button", "Key Bindings", function()
+            if SettingsPanel and SettingsPanel.keybindingsCategory then OpenCat(SettingsPanel.keybindingsCategory) end
+            Print("look under AddOns > PartyWatch > Cast next missing buff") end },
+        { "3", "Check who gets which buff", "Buffs page", function() OpenCat(UI.buffCategory) end },
+        { "4", "See it all in action", "Run the test", function() RunTest() end },
+    }
+    for _, st in ipairs(steps) do
+        local num = Text("GameFontNormalLarge", st[1], "TOPLEFT", L + 8, y - 2)
+        num:SetTextColor(GOLD[1], GOLD[2], GOLD[3])
+        local t = Text("GameFontNormal", st[2], "TOPLEFT", L + 34, y - 4)
+        t:SetTextColor(1, 1, 1)
+        Button(st[3], 150, "TOPLEFT", home, "TOPLEFT", L + W - 150, y):SetScript("OnClick", st[4])
+        y = y - 32
+    end
+
+    y = Section("Good to know", y - 14)
+    for _, line in ipairs({
+        "|cffffd100Right-click any portrait|r  >  PartyWatch buffs  to change what someone gets, just them or their whole class.",
+        "|cffffd100The buff button|r (or your key) casts whatever is missing next. Out of combat only.",
+        "|cffffd100Badges|r on portraits: left-click to fix that person, right-click to change their buff.",
+        "|cffffd100Hover a glowing portrait|r to see which of your clicks cures it.",
+        "|cffffd100Type /pw|r to open these settings, |cffffd100/pw test|r to preview everything.",
+    }) do
+        local t = Text("GameFontHighlight", line, "TOPLEFT", L + 8, y)
+        t:SetWidth(W - 10)
+        y = y - (t:GetStringHeight() > 16 and 34 or 22)
+    end
+
+    y = Section("General", y - 14)
+    y = Option("minimap", "Minimap button", "Left-click opens these settings, right-click runs the test. Drag it around the minimap.", y)
+    y = NameField("tank", "Tank", "Leave empty to use group roles. Used for the aggro warning, Thorns, Fear Ward and Earth Shield.", y - 4)
+    y = NameField("healer", "Healer", "Leave empty to use group roles. Used for Soulstone and other healer picks.", y)
+
+    -- Version footer
+    local footRule = home:CreateTexture(nil, "ARTWORK")
+    footRule:SetColorTexture(GOLD[1], GOLD[2], GOLD[3], 0.25)
+    footRule:SetSize(W, 1)
+    footRule:SetPoint("BOTTOMLEFT", L, 34)
+    local foot = home:CreateFontString(nil, "ARTWORK", "GameFontNormal")
+    foot:SetPoint("BOTTOMLEFT", L, 14)
+    foot:SetText("PartyWatch version |cffffffff" .. (version ~= "" and version or "?") .. "|r")
+    local footHint = home:CreateFontString(nil, "ARTWORK", "GameFontDisableSmall")
+    footHint:SetPoint("BOTTOMRIGHT", -L, 15)
+    footHint:SetText("Type /pw version any time to check")
+
+    -----------------------------------------------------------------------
+    -- Frames
+    -----------------------------------------------------------------------
+    local framesPage = NewPage("Frames", "PartyWatch")
+    PageHeader("Frames", "What PartyWatch adds to the portraits. Everything stays Blizzard's own look.")
+    y = Section("Debuffs", -80)
+    y = Option("debuffGlow", "Glow on debuffs you can cure",
+        "A pulsing ring around the portrait: blue magic, purple curse, green poison, brown disease. Works in combat.", y)
+    y = Option("cureTip", "Cure reminder on hover",
+        "Hover a glowing portrait to see which of your clicks removes it.", y)
+
+    y = Section("Health and mana", y - 8)
+    local hy = y
+    y = Option("lowHealth", "Low health ring", "Red pulse around anyone below this much health. Works in combat.", y)
+    Stepper("lowHealthPct", 10, 90, 5, function(v) return v .. "%" end, "TOPLEFT", framesPage, "TOPLEFT", L + W - 130, hy)
+    local my = y
+    y = Option("lowMana", "Low mana marker", "A small water icon on the portrait of anyone below this much mana.", y)
+    Stepper("lowManaPct", 5, 80, 5, function(v) return v .. "%" end, "TOPLEFT", framesPage, "TOPLEFT", L + W - 130, my)
+
+    y = Section("More on the portraits", y - 8)
+    y = Option("hots", "Your heal-over-time icons", "Your HoTs on each portrait with a countdown sweep.", y)
+    y = Option("rangeFade", "Fade out-of-range party", "Party portraits go see-through when they're too far to heal.", y)
+    y = Option("aggro", "Aggro warning", "Red flash and a sting sound when someone other than the tank gets hit (party only).", y)
+    local sy2 = y
+    y = Option("selfAggro", "Warn when a mob turns on you", "Red flash on your portrait, a sting sound and \"You have aggro!\" when you pull aggro and you're not the tank. When you ARE the tank (group role, or Tank: Me on the Home page) this stays quiet, and the aggro warning above tells you when a mob gets off you onto someone else.", y)
+    y = Option("selfAggroSolo", "...even when you're solo", "Off by default: solo, every mob you fight is on you.", y, L + 34)
+    y = Option("dragTrade", "Drag an item to trade", "Drop an item from your bags onto a portrait to open a trade window.", y)
+
+    -----------------------------------------------------------------------
+    -- Alerts
+    -----------------------------------------------------------------------
+    local alertsPage = NewPage("Alerts", "PartyWatch")
+    PageHeader("Alerts", "How PartyWatch gets your attention. In combat the game hides debuffs from add-ons, so these sounds only play out of combat. For spoken alerts in combat, see the Blizzard page.")
+    y = Section("How you're told", -96)
+    y = Option("sound", "Sounds", "Horn = someone needs a cure.  Chime = rebuff or rez.  Sting = aggro.", y)
+    y = Option("screen", "Warnings on screen", "Big text in the middle of the screen, like a raid warning.", y)
+    y = Option("chat", "Chat messages", "Buff faded, buff running out, and who died.", y)
+
+    y = Section("What you're told about", y - 8)
+    y = Option("deaths", "Deaths", "After combat: a badge on the portrait and a chat line saying who needs a rez.", y)
+    y = Option("manaChat", "Low mana after combat", "A chat line listing who is below your low mana level, so you know when to drink.", y)
+    y = Option("rezAnnounce", "Announce your rezzes", "Tells your group \"Resurrecting Teren\" so two healers don't rez the same person.", y)
+    y = Option("aggroReport", "Aggro test report", "After each fight, says whether the game let PartyWatch read aggro. Turn off once you know.", y)
+
+    y = Section("Buff timing", y - 8)
+    local wy = y
+    local wl = Text("GameFontNormal", "Warn before a buff runs out", "TOPLEFT", L + 8, y - 4)
+    wl:SetTextColor(1, 1, 1)
+    Stepper("warnSeconds", 0, 600, 15, function(v) return v >= 60 and (math.floor(v / 60) .. "m" .. (v % 60 > 0 and (" " .. v % 60 .. "s") or "")) or (v .. "s") end,
+        "TOPLEFT", alertsPage, "TOPLEFT", L + W - 130, wy)
+
+    -----------------------------------------------------------------------
+    -- Blizzard built-ins
+    -----------------------------------------------------------------------
+    local blizzPage = NewPage("Blizzard", "PartyWatch")
+    PageHeader("Blizzard built-ins", "The game can do some of this itself, and it works in combat. These change the game's own settings.")
+
+    local function BuiltinOption(b, y)
+        local cb = CreateFrame("CheckButton", nil, cur, "UICheckButtonTemplate")
+        cb:SetPoint("TOPLEFT", L + 4, y)
+        cb:SetSize(26, 26)
+        local text = cb.Text or cb.text
+        if text then text:SetText(b.label); text:SetFontObject("GameFontNormal"); text:SetTextColor(1, 1, 1) end
+        cb:SetScript("OnClick", function(self)
+            if InCombatLockdown() then
+                Print("game settings can only change out of combat")
+                self:SetChecked(b.get())
+                return
+            end
+            PlaySound(self:GetChecked() and 856 or 857)
+            pcall(b.set, self:GetChecked() and true or false)
+            self:SetChecked(b.get())
+            RefreshAll()
+        end)
+        refreshers[#refreshers + 1] = function() cb:SetChecked(b.get() and true or false) end
+        local d = Text("GameFontHighlightSmall", b.desc, "TOPLEFT", L + 34, y - 24)
+        d:SetWidth(W - 44)
+        d:SetTextColor(0.7, 0.7, 0.7)
+        return y - 46
+    end
+
+    y = Section("Spoken alerts (work in combat)", -96)
+    for _, b in ipairs(UI.BUILTINS) do
+        if b.group == "speak" then
+            local top = y
+            y = BuiltinOption(b, y)
+            if b.id == "speakParty" then
+                local minus = Stepper("speakPartyPct", 10, 90, 10, function(v) return "< " .. v .. "%" end,
+                    "TOPLEFT", blizzPage, "TOPLEFT", L + W - 140, top)
+                -- re-apply the level whenever it changes
+                UI.reapplyPartyPct = function()
+                    if b.get() and not InCombatLockdown() then pcall(b.set, true) end
+                end
+            end
+        end
+    end
+    local vol = Text("GameFontHighlightSmall", "Voice, speed and volume: Options > Accessibility > Audio (Combat Audio Alerts).", "TOPLEFT", L + 8, y + 4)
+    vol:SetTextColor(0.6, 0.6, 0.6)
+    y = y - 16
+
+    y = Section("Raid frames", y - 8)
+    for _, b in ipairs(UI.BUILTINS) do
+        if b.group == "raid" then y = BuiltinOption(b, y) end
+    end
+
+    -----------------------------------------------------------------------
+    -- Buffs (scrolls)
+    -----------------------------------------------------------------------
+    local buffPage = NewPage("Buffs", "PartyWatch")
+    PageHeader("Buffs", "Who gets which buff. Left-click a box to change it, right-click to go back.")
+    local scroll = CreateFrame("ScrollFrame", nil, buffPage, "UIPanelScrollFrameTemplate")
+    scroll:SetPoint("TOPLEFT", 0, -70)
+    scroll:SetPoint("BOTTOMRIGHT", -30, 8)
+    local content = CreateFrame("Frame", nil, scroll)
+    content:SetSize(W + 40, 1000)
+    scroll:SetScrollChild(content)
+    cur = content
+
+    y = Section("Smart buffing", -4)
+    y = Option("buffButton", "Show the buff button",
+        "Shows what's missing next and casts it when clicked: rez first, then missing buffs, then ones running out. Shift-drag to move. Your key works even when it's hidden.", y)
+    y = Option("clickBadges", "Click badges to cast",
+        "Left-click the badge on a portrait to fix that person. Right-click it to change their buff.", y)
+    y = Option("groupBuffs", "Use group versions in a group",
+        "Gift of the Wild, Prayer of Fortitude, Greater Blessings and so on, when you know them. They cost reagents.", y)
+
+    local classTop = y - 8
+    local viewClass = MyClass()
+    local classHdr = Text("GameFontNormalLarge", "Buffs for", "TOPLEFT", L, classTop)
+    local classPicker = Cycler(240,
+        function() local t = {} for _, c in ipairs(CLASS_ORDER) do if BUFF_SLOTS[c] then t[#t + 1] = c end end return t end,
+        function() return viewClass end,
+        function(v) viewClass = v; UI.ShowClassBuffs() end,
+        function(v)
+            local cc = RAID_CLASS_COLORS and RAID_CLASS_COLORS[v]
+            local nm = (cc and cc.WrapTextInColorCode) and cc:WrapTextInColorCode(ClassName(v)) or ClassName(v)
+            return nm .. (v == MyClass() and "  (this character)" or "")
+        end,
+        "LEFT", classHdr, "RIGHT", 12, 0)
+    Tip(classPicker, "Which class", "Each class keeps its own buff settings, so you can set up your other characters from here.")
+    local rule = content:CreateTexture(nil, "ARTWORK")
+    rule:SetColorTexture(GOLD[1], GOLD[2], GOLD[3], 0.25)
+    rule:SetSize(W, 1)
+    rule:SetPoint("TOPLEFT", L, classTop - 24)
+
+    local classFrames = {}
+    local function BuildClass(cls)
+        local f = CreateFrame("Frame", nil, content)
+        f:SetPoint("TOPLEFT", 0, classTop - 34)
+        f:SetWidth(W + 40)
+        cur = f
+        local yy = 0
+        for _, slot in ipairs(BUFF_SLOTS[cls]) do
+            local kindText = slot.kind == "unit" and "choose for each class" or slot.kind == "self" and "on you" or "on your weapon"
+            local h = Text("GameFontNormal", slot.label, "TOPLEFT", L + 4, yy)
+            local k = Text("GameFontDisableSmall", kindText, "LEFT", h, "RIGHT", 8, 0)
+            yy = yy - 18
+            if slot.help then
+                local hp = Text("GameFontHighlightSmall", slot.help, "TOPLEFT", L + 8, yy)
+                hp:SetWidth(W - 20)
+                hp:SetTextColor(0.7, 0.7, 0.7)
+                yy = yy - (hp:GetStringHeight() > 14 and 30 or 18)
+            end
+            local cfg = Cfg(slot)
+            local function Label(v)
+                local txt = PickLabel(slot, v)
+                local ch = ChoiceById(slot, v)
+                if ch and not ChoiceKnown(ch) then txt = "|cff888888" .. txt .. (ch.item and " (none in bags)" or " (not learned)") .. "|r" end
+                if v == "none" then txt = "|cff999999Off|r" end
+                if v == "class" then txt = "|cff999999Same as class|r" end
+                return txt
+            end
+            if slot.kind == "unit" then
+                local cells = {}
+                for _, c in ipairs(CLASS_ORDER) do cells[#cells + 1] = c end
+                cells[#cells + 1] = "TANK"
+                cells[#cells + 1] = "HEALER"
+                for i, c in ipairs(cells) do
+                    local col, row = (i - 1) % 2, math.floor((i - 1) / 2)
+                    local x, cy = L + 8 + col * 300, yy - row * 26
+                    local nm
+                    if c == "TANK" then nm = "|cffffd100The tank|r"
+                    elseif c == "HEALER" then nm = "|cff66ff99The healer|r"
+                    else
+                        local cc = RAID_CLASS_COLORS and RAID_CLASS_COLORS[c]
+                        nm = (cc and cc.WrapTextInColorCode) and cc:WrapTextInColorCode(ClassName(c)) or ClassName(c)
+                    end
+                    Text("GameFontHighlight", nm, "TOPLEFT", x, cy - 4)
+                    Cycler(180,
+                        function()
+                            local t = {}
+                            if c == "TANK" or c == "HEALER" then t[1] = "class" end
+                            for _, ch in ipairs(slot.choices) do
+                                if c == "TANK" or c == "HEALER" or not Blocked(slot, c, ch.id) then t[#t + 1] = ch.id end
+                            end
+                            t[#t + 1] = "none"
+                            return t
+                        end,
+                        function() return cfg[c] end,
+                        function(v) cfg[c] = v end,
+                        Label, "TOPLEFT", f, "TOPLEFT", x + 100, cy)
+                end
+                yy = yy - math.ceil(#cells / 2) * 26 - 16
+            else
+                Text("GameFontHighlight", slot.kind == "weapon" and (slot.slot == 17 and "Off hand" or "Main hand") or "You",
+                    "TOPLEFT", L + 8, yy - 4)
+                Cycler(220,
+                    function() local t = {} for _, ch in ipairs(slot.choices) do t[#t + 1] = ch.id end t[#t + 1] = "none" return t end,
+                    function() return cfg.self end,
+                    function(v) cfg.self = v end,
+                    Label, "TOPLEFT", f, "TOPLEFT", L + 108, yy)
+                yy = yy - 40
+            end
+        end
+        local reset = Button("Reset " .. ClassName(cls) .. " to smart defaults", 260, "TOPLEFT", f, "TOPLEFT", L + 4, yy)
+        reset:SetScript("OnClick", function()
+            for _, slot in ipairs(BUFF_SLOTS[cls]) do db.classBuffs[slot.key] = nil end
+            classFrames[cls]:Hide(); classFrames[cls] = nil
+            UI.ShowClassBuffs()
+            AfterChange()
+        end)
+        f:SetHeight(-yy + 34)
+        return f
+    end
+
+    -- People with their own pick, and extra buffs: shared by all classes
+    local shared = CreateFrame("Frame", nil, content)
+    shared:SetWidth(W + 40)
+    cur = shared
+    local sy = Section("People with their own pick", 0)
+    local nobody = Text("GameFontHighlightSmall", "Nobody yet. Right-click someone's portrait > PartyWatch buffs to give just them something different.", "TOPLEFT", L + 8, sy)
+    nobody:SetWidth(W - 20)
+    nobody:SetTextColor(0.7, 0.7, 0.7)
+    local personRows = {}
+    local function RefreshPeople()
+        local list = {}
+        for name, picks in pairs(db.personal or {}) do
+            for key, v in pairs(picks) do
+                local cls, id = key:match("^(%u+):(.+)$")
+                for _, slot in ipairs(BUFF_SLOTS[cls] or {}) do
+                    if slot.id == id then list[#list + 1] = { name = name, slot = slot, value = v, key = key } end
+                end
+            end
+        end
+        table.sort(list, function(a, b) return a.name < b.name end)
+        nobody:SetShown(#list == 0)
+        for i = 1, math.max(#list, #personRows) do
+            local row = personRows[i]
+            if not row and list[i] then
+                row = CreateFrame("Frame", nil, shared)
+                row:SetSize(W - 10, 22)
+                row:SetPoint("TOPLEFT", L + 8, sy - (i - 1) * 24)
+                row.del = CreateFrame("Button", nil, row, "UIPanelButtonTemplate")
+                row.del:SetText("X"); row.del:SetSize(22, 20); row.del:SetPoint("LEFT")
+                row.text = row:CreateFontString(nil, "ARTWORK", "GameFontHighlight")
+                row.text:SetPoint("LEFT", row.del, "RIGHT", 8, 0)
+                personRows[i] = row
+            end
+            local e = list[i]
+            if e then
+                row.text:SetText("|cffffffff" .. e.name .. "|r   " .. e.slot.label .. ": |cffffd100" .. PickLabel(e.slot, e.value)
+                    .. "|r   |cff888888" .. ClassName(e.slot.caster) .. "|r")
+                row.del:SetScript("OnClick", function()
+                    db.personal[e.name][e.key] = nil
+                    if next(db.personal[e.name]) == nil then db.personal[e.name] = nil end
+                    AfterChange()
+                end)
+                row:Show()
+            elseif row then
+                row:Hide()
+            end
+        end
+        shared.peopleHeight = 30 + math.max(#list, 1) * 24
+        if UI.LayoutBuffs then UI.LayoutBuffs() end
+    end
+    refreshers[#refreshers + 1] = RefreshPeople
+
+    local extras = CreateFrame("Frame", nil, shared)
+    extras:SetSize(W + 40, 400)
+    cur = extras
+    local ey = Section("Extra buffs to watch", 0)
+    local eh = Text("GameFontHighlightSmall", "Anything else you want a badge for. Type the buff name; separate names with commas if any one of them counts.", "TOPLEFT", L + 8, ey)
+    eh:SetWidth(W - 20)
+    eh:SetTextColor(0.7, 0.7, 0.7)
+    ey = ey - 22
+    local rows = {}
+    local MAXROWS = 8
+    for i = 1, MAXROWS do
+        local row = CreateFrame("Frame", nil, extras)
+        row:SetSize(W - 10, 20)
+        row:SetPoint("TOPLEFT", L + 8, ey - (i - 1) * 24)
+        row.del = CreateFrame("Button", nil, row, "UIPanelButtonTemplate")
+        row.del:SetText("X"); row.del:SetSize(22, 20); row.del:SetPoint("LEFT")
+        row.text = row:CreateFontString(nil, "ARTWORK", "GameFontHighlight")
+        row.text:SetPoint("LEFT", row.del, "RIGHT", 8, 0)
+        row.text:SetPoint("RIGHT", row, "RIGHT", 0, 0)
+        row.text:SetJustifyH("LEFT")
+        row.text:SetWordWrap(false)
+        rows[i] = row
+    end
+    local addBox = Box(240)
+    local function RefreshExtras()
+        local n = 0
+        for i = 1, MAXROWS do
+            local row, g = rows[i], db.buffs[i]
+            if g then
+                n = n + 1
+                local tags = (g.mine and "  |cff88ccff[only mine]|r" or "") .. (g.self and "  |cff88ccff[only on me]|r" or "")
+                row.text:SetText(table.concat(g, " / ") .. tags)
+                row.del:SetScript("OnClick", function()
+                    table.remove(db.buffs, i)
+                    RefreshExtras()
+                    AfterChange()
+                end)
+                row:Show()
+            else
+                row:Hide()
+            end
+        end
+        addBox:ClearAllPoints()
+        addBox:SetPoint("TOPLEFT", extras, "TOPLEFT", L + 14, ey - n * 24 - 6)
+    end
+    refreshers[#refreshers + 1] = RefreshExtras
+    local function DoAdd(flag)
+        local text = strtrim(addBox:GetText() or "")
+        if text == "" then return end
+        if #db.buffs >= MAXROWS then Print("that's the most extra buffs - remove one first") return end
+        AddGroup(text, flag)
+        addBox:SetText("")
+        addBox:ClearFocus()
+        RefreshExtras()
+    end
+    addBox:SetScript("OnEnterPressed", function() DoAdd() end)
+    local b1 = Button("Add", 60, "LEFT", addBox, "RIGHT", 8, 0)
+    b1:SetScript("OnClick", function() DoAdd() end)
+    local b2 = Button("Only mine", 90, "LEFT", b1, "RIGHT", 4, 0)
+    b2:SetScript("OnClick", function() DoAdd("mine") end)
+    Tip(b2, "Only mine", "Only counts if you cast it.")
+    local b3 = Button("Only on me", 90, "LEFT", b2, "RIGHT", 4, 0)
+    b3:SetScript("OnClick", function() DoAdd("self") end)
+    Tip(b3, "Only on me", "Only checked on you, not the group.")
+
+    function UI.LayoutBuffs()
+        local f = classFrames[viewClass]
+        if not f then return end
+        shared:ClearAllPoints()
+        shared:SetPoint("TOPLEFT", f, "BOTTOMLEFT", 0, -16)
+        extras:ClearAllPoints()
+        extras:SetPoint("TOPLEFT", shared, "TOPLEFT", 0, -(shared.peopleHeight or 54) - 16)
+        content:SetHeight(-classTop + 34 + f:GetHeight() + 16 + (shared.peopleHeight or 54) + 16 + 300)
+    end
+
+    function UI.ShowClassBuffs()
+        for _, fr in pairs(classFrames) do fr:Hide() end
+        if not classFrames[viewClass] then classFrames[viewClass] = BuildClass(viewClass) end
+        classFrames[viewClass]:Show()
+        UI.LayoutBuffs()
+        for _, fn in ipairs(refreshers) do try(fn) end
+    end
+
+    -----------------------------------------------------------------------
+    -- Register pages
+    -----------------------------------------------------------------------
+    local pages = { home, framesPage, alertsPage, blizzPage, buffPage }
+    local function RefreshPanel()
+        if not classFrames[viewClass] then UI.ShowClassBuffs() return end
+        for _, f in ipairs(refreshers) do try(f) end
+    end
+    for _, p in ipairs(pages) do p:SetScript("OnShow", RefreshPanel) end
+    UI.RefreshPanel = function()
+        for _, p in ipairs(pages) do if p:IsVisible() then RefreshPanel() return end end
+    end
+
+    if Settings and Settings.RegisterCanvasLayoutCategory then
+        local category = Settings.RegisterCanvasLayoutCategory(home, "PartyWatch")
+        if Settings.RegisterCanvasLayoutSubcategory then
+            Settings.RegisterCanvasLayoutSubcategory(category, framesPage, "Frames")
+            Settings.RegisterCanvasLayoutSubcategory(category, alertsPage, "Alerts")
+            Settings.RegisterCanvasLayoutSubcategory(category, blizzPage, "Blizzard")
+            UI.buffCategory = Settings.RegisterCanvasLayoutSubcategory(category, buffPage, "Buffs")
+        end
+        Settings.RegisterAddOnCategory(category)
+        UI.category = category
+    elseif InterfaceOptions_AddCategory then
+        for _, p in ipairs(pages) do InterfaceOptions_AddCategory(p) end
+    end
+end
+
+---------------------------------------------------------------------------
+-- Minimap button
+---------------------------------------------------------------------------
+local ICON = "Interface\\Icons\\Spell_Holy_HolyBolt"
+
+local function PlaceMinimapButton(btn)
+    local angle = math.rad(db.minimapAngle or 200)
+    local radius = (Minimap:GetWidth() / 2) + 10
+    btn:ClearAllPoints()
+    btn:SetPoint("CENTER", Minimap, "CENTER", math.cos(angle) * radius, math.sin(angle) * radius)
+end
+
+function UI.BuildMinimapButton()
+    if UI.minimapButton or not Minimap then return end
+    local btn = CreateFrame("Button", "PartyWatchMinimapButton", Minimap)
+    btn:SetSize(31, 31)
+    btn:SetFrameStrata("MEDIUM")
+    btn:SetFrameLevel(8)
+    btn:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+    btn:RegisterForDrag("LeftButton")
+    btn:SetHighlightTexture("Interface\\Minimap\\UI-Minimap-ZoomButton-Highlight")
+
+    local bg = btn:CreateTexture(nil, "BACKGROUND")
+    bg:SetTexture("Interface\\Minimap\\UI-Minimap-Background")
+    bg:SetSize(20, 20)
+    bg:SetPoint("TOPLEFT", 7, -5)
+
+    local icon = btn:CreateTexture(nil, "ARTWORK")
+    icon:SetTexture(ICON)
+    icon:SetSize(17, 17)
+    icon:SetPoint("TOPLEFT", 7, -6)
+    icon:SetTexCoord(0.05, 0.95, 0.05, 0.95)
+    btn.icon = icon
+
+    local border = btn:CreateTexture(nil, "OVERLAY")
+    border:SetTexture("Interface\\Minimap\\MiniMap-TrackingBorder")
+    border:SetSize(53, 53)
+    border:SetPoint("TOPLEFT")
+
+    btn:SetScript("OnClick", function(_, button)
+        if button == "RightButton" then
+            RunTest()
+        else
+            UI.OpenSettings()
+        end
+    end)
+    btn:SetScript("OnMouseDown", function() icon:SetPoint("TOPLEFT", 8, -7) end)
+    btn:SetScript("OnMouseUp", function() icon:SetPoint("TOPLEFT", 7, -6) end)
+
+    btn:SetScript("OnDragStart", function(self)
+        self:SetScript("OnUpdate", function(me)
+            local mx, my = Minimap:GetCenter()
+            local cx, cy = GetCursorPosition()
+            local scale = Minimap:GetEffectiveScale()
+            cx, cy = cx / scale, cy / scale
+            db.minimapAngle = math.deg((math.atan2 or math.atan)(cy - my, cx - mx)) % 360
+            PlaceMinimapButton(me)
+        end)
+        GameTooltip:Hide()
+    end)
+    btn:SetScript("OnDragStop", function(self)
+        self:SetScript("OnUpdate", nil)
+        icon:SetPoint("TOPLEFT", 7, -6)
+    end)
+
+    btn:SetScript("OnEnter", function(self)
+        GameTooltip:SetOwner(self, "ANCHOR_LEFT")
+        local v = (C_AddOns and C_AddOns.GetAddOnMetadata and C_AddOns.GetAddOnMetadata(ADDON, "Version")) or ""
+        GameTooltip:AddDoubleLine("PartyWatch", v, 1, 0.82, 0, 0.6, 0.6, 0.6)
+        GameTooltip:AddLine("Left-click: settings", 1, 1, 1)
+        GameTooltip:AddLine("Right-click: test", 1, 1, 1)
+        GameTooltip:AddLine("Drag: move this button", 1, 1, 1)
+        GameTooltip:Show()
+    end)
+    btn:SetScript("OnLeave", GameTooltip_Hide)
+
+    UI.minimapButton = btn
+    PlaceMinimapButton(btn)
+    UI.UpdateMinimap()
+end
+
+function UI.UpdateMinimap()
+    local btn = UI.minimapButton
+    if not btn then return end
+    if db.minimap then btn:Show() else btn:Hide() end
+end
+
+---------------------------------------------------------------------------
+-- Buff button: casts the next missing buff (out of combat). Bind a key to it in
+-- Options > Keybindings > AddOns > PartyWatch.
+---------------------------------------------------------------------------
+function UI.BuildBuffButton()
+    if UI.buffButton or InCombatLockdown() then return end
+    local b = CreateFrame("Button", "PartyWatchBuffButton", UIParent, "SecureActionButtonTemplate")
+    b:SetSize(36, 36)
+    b:SetFrameStrata("MEDIUM")
+    b:SetMovable(true)
+    b:SetClampedToScreen(true)
+    b:RegisterForClicks("AnyUp", "AnyDown") -- AnyDown lets a key binding fire on press
+    b:RegisterForDrag("LeftButton")
+    local pos = db.buffButtonPos
+    if pos then
+        b:SetPoint(pos[1], UIParent, pos[2], pos[3], pos[4])
+    else
+        b:SetPoint("CENTER", UIParent, "CENTER", 0, -160)
+    end
+
+    local edge = b:CreateTexture(nil, "BACKGROUND")
+    edge:SetColorTexture(0, 0, 0, 1)
+    edge:SetPoint("TOPLEFT", -2, 2)
+    edge:SetPoint("BOTTOMRIGHT", 2, -2)
+    local gold = b:CreateTexture(nil, "BORDER")
+    gold:SetColorTexture(1, 0.82, 0, 1)
+    gold:SetPoint("TOPLEFT", -1, 1)
+    gold:SetPoint("BOTTOMRIGHT", 1, -1)
+    b.icon = b:CreateTexture(nil, "ARTWORK")
+    b.icon:SetAllPoints()
+    b.icon:SetTexCoord(0.07, 0.93, 0.07, 0.93)
+    b:SetHighlightTexture("Interface\\Buttons\\ButtonHilight-Square", "ADD")
+    b:SetPushedTexture("Interface\\Buttons\\UI-Quickslot-Depress")
+
+    b.label = b:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+    b.label:SetPoint("TOP", b, "BOTTOM", 0, -4)
+    b.count = b:CreateFontString(nil, "OVERLAY", "NumberFontNormal")
+    b.count:SetPoint("TOPRIGHT", 4, 4)
+
+    b:SetScript("OnDragStart", function(self)
+        if IsShiftKeyDown() and not InCombatLockdown() then self:StartMoving() end
+    end)
+    b:SetScript("OnDragStop", function(self)
+        self:StopMovingOrSizing()
+        local p1, _, p2, x, y = self:GetPoint()
+        db.buffButtonPos = { p1, p2, x, y }
+    end)
+    b:SetScript("OnEnter", function(self)
+        GameTooltip:SetOwner(self, "ANCHOR_TOP")
+        local a = self.action
+        if a then
+            GameTooltip:AddLine("Cast " .. (a.label or "?"), 1, 1, 1)
+            GameTooltip:AddLine("on " .. a.who, 0.8, 0.8, 0.8)
+            if a.more > 0 then GameTooltip:AddLine(a.more .. " more after this", 1, 0.82, 0) end
+        end
+        GameTooltip:AddLine(" ")
+        GameTooltip:AddLine("Click, or press your PartyWatch key", 0.6, 0.6, 0.6)
+        GameTooltip:AddLine("Right-click to change this person's buff", 0.6, 0.6, 0.6)
+        GameTooltip:AddLine("Shift-drag to move", 0.6, 0.6, 0.6)
+        GameTooltip:Show()
+    end)
+    b:SetScript("OnLeave", GameTooltip_Hide)
+    b:SetScript("PostClick", function(self, mouse)
+        if mouse == "RightButton" and self.action and self.action.unit then
+            UI.OpenPersonMenu(self, self.action.unit)
+        end
+    end)
+    b:Hide()
+    UI.buffButton = b
+end
+
+-- Also listed in the game's AddOns menu on the minimap (the little compartment button),
+-- so settings can still be reached when the minimap button is turned off.
+function PartyWatch_OnAddonCompartmentClick(_, button)
+    if button == "RightButton" then RunTest() else UI.OpenSettings() end
+end
+
+-- Click Casting opens behind the Settings window, so close Settings first
+function UI.OpenClickCasting()
+    if InCombatLockdown() then Print("Click Casting opens after combat") return end
+    if SettingsPanel and SettingsPanel:IsShown() then
+        if SettingsPanel.Close then pcall(SettingsPanel.Close, SettingsPanel, true) end
+        if SettingsPanel:IsShown() and HideUIPanel then pcall(HideUIPanel, SettingsPanel) end
+        if SettingsPanel:IsShown() then SettingsPanel:Hide() end
+    end
+    C_Timer.After(0.1, function()
+        local load = (C_AddOns and C_AddOns.LoadAddOn) or LoadAddOn
+        if not ClickBindingFrame and load then pcall(load, "Blizzard_ClickBindingUI") end
+        if ClickBindingFrame and ClickBindingFrame:IsShown() then return end
+        if ToggleClickBindingFrame then pcall(ToggleClickBindingFrame) end
+        if ClickBindingFrame and not ClickBindingFrame:IsShown() then
+            if ShowUIPanel then pcall(ShowUIPanel, ClickBindingFrame) end
+            if not ClickBindingFrame:IsShown() then ClickBindingFrame:Show() end
+        end
+        if not (ClickBindingFrame and ClickBindingFrame:IsShown()) then
+            Print("couldn't open Click Casting here - find it in your Spellbook (Click Casting button) or the game menu")
+        end
+    end)
+end
+
+function UI.OpenSettings()
+    if not UI.panel then try(UI.BuildSettings) end
+    if InCombatLockdown() then Print("settings open after combat") return end
+    if Settings and Settings.OpenToCategory and UI.category then
+        local id = UI.category.GetID and UI.category:GetID() or UI.category.ID
+        Settings.OpenToCategory(id)
+    elseif InterfaceOptionsFrame_OpenToCategory then
+        InterfaceOptionsFrame_OpenToCategory(UI.panel)
+        InterfaceOptionsFrame_OpenToCategory(UI.panel)
+    end
+end
+
+---------------------------------------------------------------------------
+-- Slash commands: /pw
+---------------------------------------------------------------------------
+local function OnOff(v) return v and "|cff00ff00on|r" or "|cffff0000off|r" end
+
+local TOGGLES = {
+    chat = "chat", screen = "screen", sound = "sound", glow = "debuffGlow",
+    badges = "buffBadges", trade = "dragTrade", aggro = "aggro", range = "rangeFade",
+    hots = "hots", deaths = "deaths", curetip = "cureTip", minimap = "minimap",
+    buffbutton = "buffButton", badgeclick = "clickBadges",
+}
+
+local function ShowHelp()
+    Print("commands (or type /pw for the settings screen):")
+    Print("/pw list - buffs being watched")
+    Print("/pw add Name, Other Name - watch a buff (any one of the names counts)")
+    Print("/pw addmine Name - watch a buff that only counts if you cast it")
+    Print("/pw addself Name - watch a buff that only goes on you")
+    Print("/pw remove 2 - stop watching group 2 from the list")
+    Print("/pw warn 60 - seconds of warning before a buff runs out")
+    Print("/pw tank Name - who the tank is, if roles aren't set (/pw tank me, /pw tank clear)")
+    Print("/pw aggrotest - after each fight, report whether aggro could be read")
+    Print("/pw chat | screen | sound | glow | badges | trade | aggro | range | hots | deaths | curetip | minimap | buffbutton | badgeclick - toggle each")
+    Print("/pw test - preview everything on your frames for 6 seconds")
+    Print("/pw version - which version you have")
+    Print("/pw click - open Click Casting")
+    Print("/pw reset - put your class's buffs back to smart defaults")
+end
+
+function AddGroup(rest, flag)
+    local group = {}
+    for piece in rest:gmatch("[^,]+") do
+        local name = strtrim(piece)
+        if name ~= "" then group[#group + 1] = name end
+    end
+    if #group == 0 then Print("give a buff name, e.g. /pw add Blessing of Might") return end
+    if flag then group[flag] = true end
+    table.insert(db.buffs, group)
+    Print("now watching: " .. table.concat(group, " / ") .. (flag and (" (" .. flag .. ")") or ""))
+    wipe(buffState)
+    try(CheckBuffs)
+end
+
+function RunTest()
+    if InCombatLockdown() then Print("the test runs after combat") return end
+    HookFrames()
+    for _, ov in pairs(hooked) do
+        ov.glow.tex:SetVertexColor(0.2, 0.6, 1)
+        ov.glow.testing = true; ShowAnim(ov.glow)
+        if ov.aggro then ov.aggro.tex:SetAlpha(1); ov.aggro.testing = true; ShowAnim(ov.aggro) end
+        if ov.lowhp then ov.lowhp.tex:SetVertexColor(1, 0, 0, 1); ov.lowhp.testing = true; ShowAnim(ov.lowhp) end
+        if ov.mana then ov.mana:SetVertexColor(1, 1, 1, 1); ov.manaTesting = true end
+        ov.badge.testing = true
+        SetBadge(ov, "missing", 134400)
+        if ov.hots then
+            for i = 1, 3 do
+                local b = ov.hots[i]
+                b.testing = true
+                b.icon:SetTexture(SpellIcon("Rejuvenation") or 134400)
+                b.cd:SetCooldown(GetTime(), 6 * i)
+                b:Show()
+            end
+        end
+    end
+    ScreenText("PartyWatch test: Cure: You", 0.2, 0.6, 1)
+    Ping("debuff")
+    C_Timer.After(2, function() lastSound.buff = nil; Ping("buff") end)
+    C_Timer.After(4, function() lastSound.aggro = nil; Ping("aggro") end)
+    C_Timer.After(6, function()
+        for _, ov in pairs(hooked) do
+            for _, h in ipairs({ ov.glow, ov.aggro, ov.badge, ov.lowhp }) do
+                if h then h.testing = nil; h.anim:Stop(); h:Hide() end
+            end
+            if ov.mana then ov.manaTesting = nil; ov.mana:SetVertexColor(1, 1, 1, 0) end
+            if ov.hots then
+                for _, b in ipairs(ov.hots) do b.testing = nil; b:Hide() end
+            end
+        end
+        RefreshAll()
+    end)
+end
+
+SLASH_PARTYWATCH1 = "/pw"
+SLASH_PARTYWATCH2 = "/partywatch"
+SlashCmdList.PARTYWATCH = function(msg)
+    local cmd, rest = strtrim(msg or ""):match("^(%S*)%s*(.-)$")
+    cmd = (cmd or ""):lower()
+
+    if cmd == "list" then
+        if #db.buffs == 0 then Print("no buffs watched. /pw add Name") return end
+        for i, g in ipairs(db.buffs) do
+            local tags = (g.mine and " [mine]" or "") .. (g.self and " [self]" or "")
+            local known = false
+            for _, n in ipairs(g) do if KnowsSpell(n) then known = true end end
+            Print(i .. ". " .. table.concat(g, " / ") .. tags .. (known and "" or " |cff888888(not learned yet)|r"))
+        end
+    elseif cmd == "add" then AddGroup(rest)
+    elseif cmd == "addmine" then AddGroup(rest, "mine")
+    elseif cmd == "addself" then AddGroup(rest, "self")
+    elseif cmd == "remove" then
+        local n = tonumber(rest)
+        if n and db.buffs[n] then
+            local g = table.remove(db.buffs, n)
+            Print("stopped watching: " .. table.concat(g, " / "))
+            wipe(buffState)
+            RefreshAll()
+        else
+            Print("use /pw list to see the numbers")
+        end
+    elseif cmd == "warn" then
+        local n = tonumber(rest)
+        if n and n >= 0 then db.warnSeconds = n; Print("warning " .. n .. " seconds before buffs run out") end
+    elseif cmd == "tank" then
+        local name = strtrim(rest or "")
+        if name == "" then
+            Print("tank: " .. (db.tank or "from group roles"))
+        elseif name:lower() == "clear" then
+            db.tank = nil; Print("tank cleared - using group roles")
+        else
+            if name:lower() == "me" then name = UnitName("player") end
+            db.tank = name; Print("tank set to " .. name)
+        end
+    elseif cmd == "aggrotest" then
+        db.aggroReport = not db.aggroReport
+        Print("aggro report after each fight " .. OnOff(db.aggroReport))
+        if db.aggroReport and not KnownTank() then
+            Print("no tank known yet - set roles in the group or use /pw tank Name")
+        end
+    elseif cmd == "debug" then
+        db.debug = not db.debug; Print("debug " .. OnOff(db.debug))
+    elseif TOGGLES[cmd] then
+        local key = TOGGLES[cmd]
+        db[key] = not db[key]
+        Print(cmd .. " " .. OnOff(db[key]))
+        UI.UpdateMinimap()
+        RefreshAll()
+    elseif cmd == "test" then
+        RunTest()
+    elseif cmd == "version" or cmd == "v" then
+        local v = (C_AddOns and C_AddOns.GetAddOnMetadata and C_AddOns.GetAddOnMetadata(ADDON, "Version")) or "?"
+        Print("version " .. v)
+    elseif cmd == "click" or cmd == "clickcast" then
+        UI.OpenClickCasting()
+    elseif cmd == "reset" then
+        local _, class = UnitClass("player")
+        for _, slot in ipairs(BUFF_SLOTS[class] or {}) do db.classBuffs[slot.key] = nil end
+        wipe(buffState)
+        Print("buffs for your class reset to smart defaults (personal picks kept)")
+        RefreshAll()
+    elseif cmd == "" or cmd == "config" or cmd == "options" then
+        UI.OpenSettings()
+    else
+        ShowHelp()
+        local parts = {}
+        for word, key in pairs(TOGGLES) do parts[#parts + 1] = word .. " " .. OnOff(db[key]) end
+        table.sort(parts)
+        Print(table.concat(parts, ", "))
+        Print("tank: " .. (db.tank or "from group roles"))
+    end
+end

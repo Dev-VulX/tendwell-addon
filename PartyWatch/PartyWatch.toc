@@ -1,0 +1,10 @@
+## Interface: 16001, 120107, 120105, 120100
+## Title: PartyWatch
+## Notes: HealBot-style help on Blizzard's own party and raid frames: curable debuffs, aggro, HoT timers, range, missing buffs, deaths, drag an item to trade.
+## Author: Dave
+## Version: 1.8.1
+## IconTexture: Interface\Icons\Spell_Holy_HolyBolt
+## AddonCompartmentFunc: PartyWatch_OnAddonCompartmentClick
+## SavedVariables: PartyWatchDB
+
+PartyWatch.lua
