@@ -12,6 +12,7 @@
 local ADDON = ...
 BINDING_HEADER_TENDWELL = "Tendwell"
 _G["BINDING_NAME_CLICK TendwellBuffButton:LeftButton"] = "Cast next missing buff"
+_G["BINDING_NAME_CLICK TendwellCureMeButton:LeftButton"] = "Cure yourself (works in combat)"
 local PW = CreateFrame("Frame")
 local UI = {} -- settings screen and tooltip state
 local db
@@ -238,6 +239,7 @@ local DEFAULTS = {
     hots = true,          -- your heal-over-time icons on portraits
     deaths = true,        -- dead-member reminder after combat
     cureTip = true,       -- hover a glowing portrait to see which click cures it
+    smartCure = true,     -- out of combat, left-click a glowing portrait to cast the right cure
     minimap = true,       -- Tendwell button on the minimap
     lowHealth = true,     -- red ring when someone drops below lowHealthPct
     lowHealthPct = 35,
@@ -925,6 +927,29 @@ local function BuildOverlay(frame)
     end)
     ov.catcher = catcher
 
+    -- Smart cure: an invisible secure button over the portrait. Out of combat, while
+    -- they have a debuff you can remove, a left-click casts the right cure on them.
+    -- Every other mouse button passes straight through to Blizzard's frame and
+    -- Click Casting. Switched off the moment combat starts (the game locks it).
+    if portrait and catcher.SetPassThroughButtons then
+        local curer = CreateFrame("Button", nil, frame, "SecureActionButtonTemplate")
+        curer:SetPoint("TOPLEFT", portrait, "TOPLEFT", 2, -2)
+        curer:SetPoint("BOTTOMRIGHT", portrait, "BOTTOMRIGHT", -2, 2)
+        curer:SetFrameLevel(frame:GetFrameLevel() + 11)
+        curer:RegisterForClicks("LeftButtonUp")
+        pcall(curer.SetPassThroughButtons, curer, "RightButton", "MiddleButton", "Button4", "Button5")
+        curer:EnableMouse(false)
+        curer:SetScript("OnEnter", function(self)
+            if not self.spell then return end
+            GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+            GameTooltip:AddLine("Left-click: " .. self.spell, 0.2, 1, 0.2)
+            GameTooltip:AddLine("cures " .. (self.who or "them") .. " (" .. (self.kind or "debuff") .. ")", 0.8, 0.8, 0.8)
+            GameTooltip:Show()
+        end)
+        curer:SetScript("OnLeave", GameTooltip_Hide)
+        ov.curer = curer
+    end
+
     -- Heal-over-time icons along the bottom of the portrait (raid frames show buffs themselves).
     -- These are the fallback for clients without native aura containers.
     if portrait and not NativeSupported() then
@@ -996,6 +1021,76 @@ local function HideAnim(holder)
 end
 
 ---------------------------------------------------------------------------
+-- Smart cure
+---------------------------------------------------------------------------
+-- Best cure you know for one debuff type; cures that remove more types come first.
+local function CureForType(kind)
+    if not kind then return nil end
+    local best, bestCount
+    for _, c in ipairs(CURES) do
+        if c[kind] and KnowsSpell(c[1]) then
+            local n = (c.Magic and 1 or 0) + (c.Curse and 1 or 0) + (c.Poison and 1 or 0) + (c.Disease and 1 or 0)
+            if not best or n > bestCount or (n == bestCount and c[1]:find("^Abolish")) then best, bestCount = c[1], n end
+        end
+    end
+    return best
+end
+
+local function ArmCurer(ov, kind)
+    local c = ov.curer
+    if not c or InCombatLockdown() then return end
+    local unit = FrameUnit(ov.frame)
+    local spell = db.smartCure and unit and CureForType(kind) or nil
+    if spell then
+        c:SetAttribute("type1", "spell")
+        c:SetAttribute("spell1", spell)
+        c:SetAttribute("unit", unit)
+        c.spell, c.kind, c.who = spell, kind, UnitLabel(unit)
+        c:EnableMouse(true)
+    else
+        c:SetAttribute("type1", nil)
+        c:SetAttribute("spell1", nil)
+        c.spell, c.kind, c.who = nil, nil, nil
+        c:EnableMouse(false)
+    end
+end
+
+-- "Cure yourself": one key that works in combat too. The game hides debuff types
+-- from add-ons in a fight, so it tries each of your cures on you in turn; a cure
+-- with nothing to remove fails and the next line runs.
+local function CureMeMacro()
+    local order, seen, lines = { "Curse", "Poison", "Magic", "Disease" }, {}, {}
+    for _, kind in ipairs(order) do
+        local spell = CureForType(kind)
+        if spell and not seen[spell] then
+            seen[spell] = true
+            lines[#lines + 1] = "/cast [@player] " .. spell
+        end
+    end
+    return table.concat(lines, "\n"), #lines
+end
+
+function UI.BuildCureMeButton()
+    if InCombatLockdown() then return end
+    local b = UI.cureMe
+    if not b then
+        b = CreateFrame("Button", "TendwellCureMeButton", UIParent, "SecureActionButtonTemplate")
+        b:RegisterForClicks("AnyUp", "AnyDown") -- AnyDown lets a key binding fire on press
+        b:Hide()
+        UI.cureMe = b
+    end
+    local text, n = CureMeMacro()
+    if n > 0 then
+        b:SetAttribute("type", "macro")
+        b:SetAttribute("macrotext", text)
+    else
+        b:SetAttribute("type", nil)
+        b:SetAttribute("macrotext", nil)
+    end
+    b.cures = n
+end
+
+---------------------------------------------------------------------------
 -- 1. Curable debuffs
 ---------------------------------------------------------------------------
 local debuffState = {}
@@ -1021,6 +1116,7 @@ local function UpdateDebuff(unit)
 
     for _, ov in ipairs(OverlaysForUnit(unit)) do
         ov.dispelType = has and dn or nil
+        if ov.curer then try(ArmCurer, ov, has and dn or nil) end
         if has and db.debuffGlow and not ov.nativeDebuffs and not (ov.compact and RaidDispelByGame()) then
             local colored = false
             if gameColor then
@@ -1470,6 +1566,14 @@ end
 
 local function DisarmForCombat()
     for _, ov in pairs(hooked) do
+        if ov.curer then
+            pcall(function()
+                ov.curer:SetAttribute("type1", nil)
+                ov.curer:SetAttribute("spell1", nil)
+                ov.curer.spell = nil
+                ov.curer:EnableMouse(false)
+            end)
+        end
         if ov.catcher then
             pcall(function()
                 SetSecureAction(ov.catcher, nil)
@@ -1868,6 +1972,7 @@ PW:SetScript("OnEvent", function(self, event, arg1, ...)
         try(UI.HookUnitMenus)
         C_Timer.After(3, function() try(ApplyBuiltinDefaults) end)
         try(UI.BuildBuffButton)
+        try(UI.BuildCureMeButton)
         RefreshAll()
         C_Timer.NewTicker(1, function() try(CheckBuffs) end)
         C_Timer.NewTicker(0.25, FastTick)
@@ -1907,6 +2012,9 @@ PW:SetScript("OnEvent", function(self, event, arg1, ...)
             UI.auraCheckAfterCombat = false
             C_Timer.After(1, function() try(UI.ShowAuraCheckAll) end)
         end
+    elseif event == "SPELLS_CHANGED" then
+        C_Timer.After(0.5, function() try(UI.BuildCureMeButton) end)
+        C_Timer.After(0.2, RefreshAll)
     elseif event == "GROUP_ROSTER_UPDATE" then
         C_Timer.After(1, function() try(UI.CheckNewPaladins) end)
         C_Timer.After(0.2, RefreshAll)
@@ -2240,6 +2348,8 @@ function UI.BuildSettings()
         "A pulsing ring around the portrait: blue magic, purple curse, green poison, brown disease. Works in combat.", y)
     y = Option("cureTip", "Cure reminder on hover",
         "Hover a glowing portrait to see which of your clicks removes it.", y)
+    y = Option("smartCure", "Smart cure (out of combat)",
+        "Left-click a glowing portrait to cast the right cure on them. Other clicks work as usual. In combat the game locks portrait clicks, so use your Cure yourself key (Key Bindings > AddOns > Tendwell).", y)
 
     y = Section("Health and mana", y - 8)
     local hy = y
