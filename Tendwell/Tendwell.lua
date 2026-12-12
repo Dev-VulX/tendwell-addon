@@ -552,8 +552,8 @@ local function Pulse(region, low, speed)
     ag:SetLooping("BOUNCE")
     local a = ag:CreateAnimation("Alpha")
     a:SetFromAlpha(1)
-    a:SetToAlpha(low or 0.25)
-    a:SetDuration(speed or 0.6)
+    a:SetToAlpha(low or 0.45)
+    a:SetDuration(speed or 0.9)
     a:SetSmoothing("IN_OUT")
     return ag
 end
@@ -583,7 +583,7 @@ local function RingBehind(frame, portrait, levelDrop, grow, speed, low)
         holder:SetAllPoints(portrait)
     else
         -- Raid frames have no portrait: a colored edge around the frame instead
-        tex:SetColorTexture(1, 1, 1, 0.9)
+        tex:SetColorTexture(1, 1, 1, 0.7)
         tex:SetPoint("TOPLEFT", frame, "TOPLEFT", -grow / 3, grow / 3)
         tex:SetPoint("BOTTOMRIGHT", frame, "BOTTOMRIGHT", grow / 3, -grow / 3)
         holder:SetAllPoints(frame)
@@ -753,7 +753,7 @@ local function BuildNativeDebuffRings(ov, unit)
                 local ag = ring:CreateAnimationGroup()
                 ag:SetLooping("BOUNCE")
                 local a = ag:CreateAnimation("Alpha")
-                a:SetFromAlpha(1); a:SetToAlpha(0.3); a:SetDuration(0.6); a:SetSmoothing("IN_OUT")
+                a:SetFromAlpha(1); a:SetToAlpha(0.5); a:SetDuration(0.9); a:SetSmoothing("IN_OUT")
                 ag:Play()
                 btn.pwRing = ring
                 -- the game wants an icon to fill; keep it invisible
@@ -868,10 +868,10 @@ local function BuildOverlay(frame)
     local portrait = not isCompact and FindPortrait(frame) or nil
     local ov = { frame = frame, compact = isCompact, portrait = portrait }
 
-    ov.glow = RingBehind(frame, portrait, 1, 7, 0.6, 0.3)
+    ov.glow = RingBehind(frame, portrait, 1, 7, 0.9, 0.5)
 
     -- Low health: red ring whose brightness the game sets from their health
-    ov.lowhp = RingBehind(frame, portrait, 2, 10, 0.45, 0.35)
+    ov.lowhp = RingBehind(frame, portrait, 2, 10, 0.75, 0.45)
     ov.lowhp.tex:SetVertexColor(1, 0, 0, 0)
 
     -- Low mana: a small water icon the game fades in when their mana is low
@@ -887,7 +887,7 @@ local function BuildOverlay(frame)
 
     -- Raid frames already show aggro themselves, so only portrait frames get ours
     if not isCompact then
-        ov.aggro = RingBehind(frame, portrait, 1, 11, 0.25, 0.15)
+        ov.aggro = RingBehind(frame, portrait, 1, 11, 0.5, 0.35)
         ov.aggro.tex:SetVertexColor(1, 0, 0)
     end
 
@@ -2215,9 +2215,9 @@ function UI.BuildSettings()
         if desc then
             d = Text("GameFontHighlightSmall", desc, "TOPLEFT", x + 30, y - 24)
             d:SetWidth(W - (x - L) - 40)
-            d:SetTextColor(0.7, 0.7, 0.7)
+            d:SetTextColor(0.82, 0.82, 0.82)
         end
-        return y - (desc and 46 or 30), cb
+        return y - (desc and math.max(46, 32 + math.ceil(d:GetStringHeight() or 0)) or 30), cb
     end
 
     local function Button(text, w, ...)
@@ -2292,7 +2292,7 @@ function UI.BuildSettings()
         local clear = Button("Clear", 56, "LEFT", me, "RIGHT", 4, 0)
         local d = Text("GameFontHighlightSmall", desc, "TOPLEFT", L + 84, y - 24)
         d:SetWidth(W - 90)
-        d:SetTextColor(0.7, 0.7, 0.7)
+        d:SetTextColor(0.82, 0.82, 0.82)
         local function Save(self)
             local name = strtrim(self:GetText() or "")
             db[key] = name ~= "" and name or nil
@@ -2313,12 +2313,26 @@ function UI.BuildSettings()
         end
     end
 
-    local function NewPage(name, parent)
+    local function NewPage(name, parent, scrolls)
         local page = CreateFrame("Frame")
         page.name = name
         page.parent = parent
         cur = page
+        if scrolls then
+            -- Long pages scroll instead of running off the bottom
+            local scroll = CreateFrame("ScrollFrame", nil, page, "UIPanelScrollFrameTemplate")
+            scroll:SetPoint("TOPLEFT", 0, 0)
+            scroll:SetPoint("BOTTOMRIGHT", -30, 8)
+            local content = CreateFrame("Frame", nil, scroll)
+            content:SetSize(W + 40, 1200)
+            scroll:SetScrollChild(content)
+            page.content = content
+            cur = content
+        end
         return page
+    end
+    local function EndPage(page, y)
+        if page.content then page.content:SetHeight(math.max(100, -y + 24)) end
     end
 
     local version = (C_AddOns and C_AddOns.GetAddOnMetadata and C_AddOns.GetAddOnMetadata(ADDON, "Version")) or ""
@@ -2382,7 +2396,7 @@ function UI.BuildSettings()
     -----------------------------------------------------------------------
     -- Frames
     -----------------------------------------------------------------------
-    local framesPage = NewPage("Frames", "Tendwell")
+    local framesPage = NewPage("Frames", "Tendwell", true)
     PageHeader("Frames", "What Tendwell adds to the portraits. Everything stays Blizzard's own look.")
     y = Section("Debuffs", -80)
     y = Option("debuffGlow", "Glow on debuffs you can cure",
@@ -2397,24 +2411,25 @@ function UI.BuildSettings()
     y = Section("Health and mana", y - 8)
     local hy = y
     y = Option("lowHealth", "Low health ring", "Red pulse around anyone below this much health. Works in combat.", y)
-    Stepper("lowHealthPct", 10, 90, 5, function(v) return v .. "%" end, "TOPLEFT", framesPage, "TOPLEFT", L + W - 130, hy)
+    Stepper("lowHealthPct", 10, 90, 5, function(v) return v .. "%" end, "TOPLEFT", cur, "TOPLEFT", L + W - 130, hy)
     local my = y
     y = Option("lowMana", "Low mana marker", "A small water icon on the portrait of anyone below this much mana.", y)
-    Stepper("lowManaPct", 5, 80, 5, function(v) return v .. "%" end, "TOPLEFT", framesPage, "TOPLEFT", L + W - 130, my)
+    Stepper("lowManaPct", 5, 80, 5, function(v) return v .. "%" end, "TOPLEFT", cur, "TOPLEFT", L + W - 130, my)
 
     y = Section("More on the portraits", y - 8)
     y = Option("hots", "Your heal-over-time icons", "Your HoTs on each portrait with a countdown sweep.", y)
     y = Option("rangeFade", "Fade out-of-range party", "Party portraits go see-through when they're too far to heal.", y)
     y = Option("aggro", "Aggro warning", "Red flash and a sting sound when someone other than the tank gets hit (party only).", y)
     local sy2 = y
-    y = Option("selfAggro", "Warn when a mob turns on you", "Red flash on your portrait, a sting sound and \"You have aggro!\" when you pull aggro and you're not the tank. When you ARE the tank (group role, or Tank: Me on the Home page) this stays quiet, and the aggro warning above tells you when a mob gets off you onto someone else.", y)
+    y = Option("selfAggro", "Warn when a mob turns on you", "Red flash, a sting and \"You have aggro!\" when you pull a mob and you're not the tank. When you are the tank, this stays quiet.", y)
     y = Option("selfAggroSolo", "...even when you're solo", "Off by default: solo, every mob you fight is on you.", y, L + 34)
     y = Option("dragTrade", "Drag an item to trade", "Drop an item from your bags onto a portrait to open a trade window.", y)
+    EndPage(framesPage, y)
 
     -----------------------------------------------------------------------
     -- Alerts
     -----------------------------------------------------------------------
-    local alertsPage = NewPage("Alerts", "Tendwell")
+    local alertsPage = NewPage("Alerts", "Tendwell", true)
     PageHeader("Alerts", "How Tendwell gets your attention. In combat the game hides debuffs from add-ons, so these sounds only play out of combat. For spoken alerts in combat, see the Blizzard page.")
     y = Section("How you're told", -96)
     y = Option("sound", "Sounds", "Horn = someone needs a cure.  Chime = rebuff or rez.  Sting = aggro.", y)
@@ -2425,7 +2440,7 @@ function UI.BuildSettings()
     y = Option("deaths", "Deaths", "After combat: a badge on the portrait and a chat line saying who needs a rez.", y)
     y = Option("manaChat", "Low mana after combat", "A chat line listing who is below your low mana level, so you know when to drink.", y)
     y = Option("rezAnnounce", "Announce your rezzes", "Tells your group \"Resurrecting Teren\" so two healers don't rez the same person.", y)
-    y = Option("auraCheck", "Paladin aura check", "Paladins: when another paladin joins your group, a small window offers one click to see which aura they run, then one click to run a different one.", y)
+    y = Option("auraCheck", "Paladin aura check", "Paladins: when another paladin joins, one click shows their aura and one more picks a different one for you.", y)
     y = Option("aggroReport", "Aggro test report", "After each fight, says whether the game let Tendwell read aggro. Turn off once you know.", y)
 
     y = Section("Buff timing", y - 8)
@@ -2433,12 +2448,13 @@ function UI.BuildSettings()
     local wl = Text("GameFontNormal", "Warn before a buff runs out", "TOPLEFT", L + 8, y - 4)
     wl:SetTextColor(1, 1, 1)
     Stepper("warnSeconds", 0, 600, 15, function(v) return v >= 60 and (math.floor(v / 60) .. "m" .. (v % 60 > 0 and (" " .. v % 60 .. "s") or "")) or (v .. "s") end,
-        "TOPLEFT", alertsPage, "TOPLEFT", L + W - 130, wy)
+        "TOPLEFT", cur, "TOPLEFT", L + W - 130, wy)
+    EndPage(alertsPage, y - 40)
 
     -----------------------------------------------------------------------
     -- Blizzard built-ins
     -----------------------------------------------------------------------
-    local blizzPage = NewPage("Blizzard", "Tendwell")
+    local blizzPage = NewPage("Blizzard", "Tendwell", true)
     PageHeader("Blizzard built-ins", "The game can do some of this itself, and it works in combat. These change the game's own settings.")
 
     local function BuiltinOption(b, y)
@@ -2461,8 +2477,8 @@ function UI.BuildSettings()
         refreshers[#refreshers + 1] = function() cb:SetChecked(b.get() and true or false) end
         local d = Text("GameFontHighlightSmall", b.desc, "TOPLEFT", L + 34, y - 24)
         d:SetWidth(W - 44)
-        d:SetTextColor(0.7, 0.7, 0.7)
-        return y - 46
+        d:SetTextColor(0.82, 0.82, 0.82)
+        return y - math.max(46, 32 + math.ceil(d:GetStringHeight() or 0))
     end
 
     y = Section("Spoken alerts (work in combat)", -96)
@@ -2472,7 +2488,7 @@ function UI.BuildSettings()
             y = BuiltinOption(b, y)
             if b.id == "speakParty" then
                 local minus = Stepper("speakPartyPct", 10, 90, 10, function(v) return "< " .. v .. "%" end,
-                    "TOPLEFT", blizzPage, "TOPLEFT", L + W - 140, top)
+                    "TOPLEFT", cur, "TOPLEFT", L + W - 140, top)
                 -- re-apply the level whenever it changes
                 UI.reapplyPartyPct = function()
                     if b.get() and not InCombatLockdown() then pcall(b.set, true) end
@@ -2493,6 +2509,7 @@ function UI.BuildSettings()
     for _, b in ipairs(UI.BUILTINS) do
         if b.group == "raid" then y = BuiltinOption(b, y) end
     end
+    EndPage(blizzPage, y)
 
     -----------------------------------------------------------------------
     -- Buffs (scrolls)
