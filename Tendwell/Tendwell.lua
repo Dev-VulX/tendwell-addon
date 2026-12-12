@@ -13,6 +13,7 @@ local ADDON = ...
 BINDING_HEADER_TENDWELL = "Tendwell"
 _G["BINDING_NAME_CLICK TendwellBuffButton:LeftButton"] = "Cast next missing buff"
 _G["BINDING_NAME_CLICK TendwellCureMeButton:LeftButton"] = "Cure yourself (works in combat)"
+_G["BINDING_NAME_CLICK TendwellCureHoverButton:LeftButton"] = "Cure whoever you're pointing at (works in combat)"
 local PW = CreateFrame("Frame")
 local UI = {} -- settings screen and tooltip state
 local db
@@ -241,6 +242,11 @@ local DEFAULTS = {
     cureTip = true,       -- hover a glowing portrait to see which click cures it
     smartCure = true,     -- out of combat, left-click a glowing portrait to cast the right cure
     smartRez = true,      -- out of combat, left-click a dead party member's portrait to rez them
+    clickTip = true,      -- hover a portrait to see what each of your clicks does
+    drinkAnnounce = true, -- tell the party when you sit down to drink
+    reagentCheck = true,  -- warn when you're low on reagents for your buffs and rez
+    fiveSec = true,       -- five-second rule marker under your mana bar
+    petFrames = true,     -- warnings on pet portraits too
     minimap = true,       -- Tendwell button on the minimap
     lowHealth = true,     -- red ring when someone drops below lowHealthPct
     lowHealthPct = 35,
@@ -265,6 +271,7 @@ local SOUNDS = {
     buff   = 12867,  -- alarm clock chime: "rebuff / rez someone"
     aggro  = 37666,  -- boss whisper sting: "someone pulled aggro"
     dead   = 12867,  -- same chime as rebuffing: an after-combat chore
+    reagent = 12867, -- low on reagents: same chime
 }
 local SOUND_GAP = { debuff = 2, buff = 2, aggro = 1.5, dead = 2 } -- seconds between repeats
 
@@ -491,6 +498,7 @@ end
 -- Finding Blizzard's frames
 ---------------------------------------------------------------------------
 local hooked = {}   -- frame -> overlay
+local petFrame = {} -- pet portraits (kept here, never written onto Blizzard's frames)
 
 local function FrameUnit(frame)
     for _, key in ipairs({ "displayedUnit", "unit", "unitToken" }) do
@@ -525,6 +533,14 @@ local function CollectFrames()
         if f then list[#list + 1] = f end
         f = _G["PartyMemberFrame" .. i] -- classic-style party frames
         if f then list[#list + 1] = f end
+    end
+    -- Pet portraits (yours and your party's), when they have a portrait to ring
+    if PetFrame and FindPortrait(PetFrame) then list[#list + 1] = PetFrame; petFrame[PetFrame] = true end
+    for i = 1, 4 do
+        local m = PartyFrame and PartyFrame["MemberFrame" .. i]
+        for _, p in ipairs({ m and m.PetFrame, _G["PartyMemberFrame" .. i .. "PetFrame"] }) do
+            if p and FindPortrait(p) then list[#list + 1] = p; petFrame[p] = true end
+        end
     end
     -- Raid frames and raid-style party frames
     for i = 1, 5 do
@@ -866,7 +882,7 @@ end
 local function BuildOverlay(frame)
     local isCompact = type(frame.aggroHighlight) == "table" or (frame:GetName() or ""):find("^Compact") ~= nil
     local portrait = not isCompact and FindPortrait(frame) or nil
-    local ov = { frame = frame, compact = isCompact, portrait = portrait }
+    local ov = { frame = frame, compact = isCompact, portrait = portrait, pet = petFrame[frame] }
 
     ov.glow = RingBehind(frame, portrait, 1, 7, 0.9, 0.5)
 
@@ -886,7 +902,7 @@ local function BuildOverlay(frame)
     end
 
     -- Raid frames already show aggro themselves, so only portrait frames get ours
-    if not isCompact then
+    if not isCompact and not ov.pet then
         ov.aggro = RingBehind(frame, portrait, 1, 11, 0.5, 0.35)
         ov.aggro.tex:SetVertexColor(1, 0, 0)
     end
@@ -930,6 +946,7 @@ local function BuildOverlay(frame)
         GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
         GameTooltip:AddLine("Click: " .. self.label, 1, 1, 1)
         GameTooltip:AddLine("on " .. (self.who or "them"), 0.8, 0.8, 0.8)
+        if self.note then GameTooltip:AddLine(self.note, 0.4, 1, 0.5, true) end
         GameTooltip:Show()
     end)
     catcher:SetScript("OnLeave", GameTooltip_Hide)
@@ -1001,7 +1018,7 @@ local function BuildOverlay(frame)
 
     if frame.HookScript then
         frame:HookScript("OnReceiveDrag", OnReceiveDrag)
-        frame:HookScript("OnEnter", function(self) try(UI.AddCureTip, self) end)
+        frame:HookScript("OnEnter", function(self) try(UI.AddCureTip, self); try(UI.AddClickTip, self) end)
         frame:HookScript("OnLeave", function(self)
             if UI.tipOwner == self then UI.tipOwner = nil; GameTooltip:Hide() end
         end)
@@ -1022,7 +1039,7 @@ local function OverlaysForUnit(unit)
     local out = {}
     for frame, ov in pairs(hooked) do
         local u = FrameUnit(frame)
-        if u and frame:IsVisible() and UnitExists(u) and UnitIsUnit(u, unit) then
+        if u and not (ov.pet and not db.petFrames) and frame:IsVisible() and UnitExists(u) and UnitIsUnit(u, unit) then
             out[#out + 1] = ov
         end
     end
@@ -1083,13 +1100,16 @@ end
 -- "Cure yourself": one key that works in combat too. The game hides debuff types
 -- from add-ons in a fight, so it tries each of your cures on you in turn; a cure
 -- with nothing to remove fails and the next line runs.
-local function CureMeMacro()
+-- One line per cure you know. A cure with nothing to remove fails without using
+-- your global cooldown, so the next line gets its turn: this works in combat.
+local function CureMeMacro(cond)
+    cond = cond or "[@player]"
     local order, seen, lines = { "Curse", "Poison", "Magic", "Disease" }, {}, {}
     for _, kind in ipairs(order) do
         local spell = CureForType(kind)
         if spell and not seen[spell] then
             seen[spell] = true
-            lines[#lines + 1] = "/cast [@player] " .. spell
+            lines[#lines + 1] = "/cast " .. cond .. " " .. spell
         end
     end
     return table.concat(lines, "\n"), #lines
@@ -1113,6 +1133,23 @@ function UI.BuildCureMeButton()
         b:SetAttribute("macrotext", nil)
     end
     b.cures = n
+
+    -- Same idea for whoever your mouse is over: party portraits, raid frames, anyone friendly
+    local h = UI.cureHover
+    if not h then
+        h = CreateFrame("Button", "TendwellCureHoverButton", UIParent, "SecureActionButtonTemplate")
+        h:RegisterForClicks("AnyUp", "AnyDown")
+        h:Hide()
+        UI.cureHover = h
+    end
+    local htext, hn = CureMeMacro("[@mouseover,help,nodead]")
+    if hn > 0 then
+        h:SetAttribute("type", "macro")
+        h:SetAttribute("macrotext", htext)
+    else
+        h:SetAttribute("type", nil)
+        h:SetAttribute("macrotext", nil)
+    end
 end
 
 ---------------------------------------------------------------------------
@@ -1631,6 +1668,14 @@ local function SetBadge(ov, kind, iconTex, left)
         badge.ring:SetColorTexture(0.6, 0.6, 0.6, 1)
         badge.icon:SetDesaturated(false)
         badge.timer:SetText("")
+    elseif kind == "selfrez" then
+        badge.ring:SetColorTexture(0.3, 1, 0.4, 1)
+        badge.icon:SetDesaturated(false)
+        badge.timer:SetText("")
+    elseif kind == "rezzing" then
+        badge.ring:SetColorTexture(1, 0.82, 0, 1)
+        badge.icon:SetDesaturated(false)
+        badge.timer:SetText("")
     elseif kind == "missing" then
         badge.ring:SetColorTexture(1, 0.1, 0.1, 1)
         badge.icon:SetDesaturated(true)
@@ -1646,7 +1691,7 @@ end
 local function CheckBuffs()
     if InCombatLockdown() then return end -- aura timers are hidden in combat
     local rez = RezSpell()
-    local queue = { rez = {}, missing = {}, low = {} }
+    local queue = { rez = {}, rezLast = {}, missing = {}, low = {} }
 
     for _, unit in ipairs(BuffUnits()) do
         local key = safe(UnitGUID(unit)) or unit
@@ -1700,17 +1745,42 @@ local function CheckBuffs()
             end
         end
 
+        -- Can they get up without you? Already being rezzed, a Soulstone, or a shaman's Reincarnation
+        local selfRez, note
+        if dead and not UnitIsUnit(unit, "player") then
+            if UnitHasIncomingResurrection and safe(UnitHasIncomingResurrection(unit)) then
+                selfRez, note = "rezzing", "Someone is already rezzing them"
+            elseif FindAuraByName(unit, "Soulstone Resurrection", "HELPFUL") then
+                selfRez, note = "soulstone", "Has a Soulstone: they can get up on their own"
+            elseif safe(select(2, UnitClass(unit))) == "SHAMAN" and (safe(UnitLevel(unit)) or 0) >= 30 then
+                selfRez, note = "ankh", "Shaman: can Reincarnate if they have an Ankh and it's ready"
+            end
+        end
+
         local rezAction
         if dead and rez and not UnitIsUnit(unit, "player") then
             rezAction = { type = "spell", spell = rez, unit = unit, label = rez, icon = SpellIcon(rez) }
-            if CanCast(rez, unit) then queue.rez[#queue.rez + 1] = { action = rezAction, who = label } end
+            if CanCast(rez, unit) and selfRez ~= "rezzing" and selfRez ~= "soulstone" then
+                local list = selfRez == "ankh" and queue.rezLast or queue.rez
+                list[#list + 1] = { action = rezAction, who = label }
+            end
         end
 
         for _, ov in ipairs(OverlaysForUnit(unit)) do
             if not ov.badge.testing then
+                if ov.catcher then ov.catcher.note = nil end
                 if dead and db.deaths and not UnitIsUnit(unit, "player") then
-                    SetBadge(ov, "dead", rez and SpellIcon(rez) or "Interface\\TargetingFrame\\UI-TargetingFrame-Skull")
+                    if selfRez == "rezzing" then
+                        SetBadge(ov, "rezzing", "Interface\\RaidFrame\\Raid-Icon-Rez")
+                    elseif selfRez == "soulstone" then
+                        SetBadge(ov, "selfrez", "Interface\\Icons\\Spell_Shadow_SoulGem")
+                    elseif selfRez == "ankh" then
+                        SetBadge(ov, "selfrez", "Interface\\Icons\\Spell_Nature_Reincarnation")
+                    else
+                        SetBadge(ov, "dead", rez and SpellIcon(rez) or "Interface\\TargetingFrame\\UI-TargetingFrame-Skull")
+                    end
                     ArmCatcher(ov, rezAction, label)
+                    if ov.catcher then ov.catcher.note = note end
                 elseif worst and db.buffBadges then
                     SetBadge(ov, worst.status, worst.icon, worst.left)
                     ArmCatcher(ov, worst.action, label)
@@ -1724,7 +1794,7 @@ local function CheckBuffs()
 
     -- Buff button: rez first, then missing buffs, then ones about to run out
     local all = {}
-    for _, k in ipairs({ "rez", "missing", "low" }) do
+    for _, k in ipairs({ "rez", "rezLast", "missing", "low" }) do
         for _, e in ipairs(queue[k]) do all[#all + 1] = e end
     end
     local first = all[1]
@@ -1876,7 +1946,7 @@ local function UpdateVitals()
     local mpCurve = db.lowMana and UnitPowerPercent and ThresholdCurve("mp", db.lowManaPct, 1, 1, 1)
     for frame, ov in pairs(hooked) do
         local unit = FrameUnit(frame)
-        local live = unit and frame:IsVisible() and UnitExists(unit) and UnitIsConnected(unit)
+        local live = unit and not (ov.pet and not db.petFrames) and frame:IsVisible() and UnitExists(unit) and UnitIsConnected(unit)
             and not UnitIsDeadOrGhost(unit) and UnitCanAssist("player", unit)
         -- low health ring
         if ov.lowhp and not ov.lowhp.testing then
@@ -1943,10 +2013,16 @@ end
 
 local function RefreshAll()
     HookFrames()
-    for _, ov in pairs(hooked) do try(SyncNative, ov) end
+    for _, ov in pairs(hooked) do
+        try(SyncNative, ov)
+        if ov.pet and not db.petFrames then HideAnim(ov.glow) end
+    end
     for _, unit in ipairs(GroupUnits()) do
         UpdateUnit(unit)
         try(UpdateAggro, unit)
+    end
+    for _, unit in ipairs({ "pet", "partypet1", "partypet2", "partypet3", "partypet4" }) do
+        if UnitExists(unit) then UpdateUnit(unit) end
     end
     try(CheckBuffs)
     try(UpdateRange)
@@ -1975,8 +2051,8 @@ local function FastTick()
 end
 
 local function IsGroupUnit(unit)
-    return unit == "player" or unit == "target" or unit == "focus"
-        or (unit and (unit:match("^party%d$") or unit:match("^raid%d+$"))) ~= nil
+    return unit == "player" or unit == "target" or unit == "focus" or unit == "pet"
+        or (unit and (unit:match("^party%d$") or unit:match("^raid%d+$") or unit:match("^partypet%d$"))) ~= nil
 end
 
 ---------------------------------------------------------------------------
@@ -1984,7 +2060,8 @@ end
 ---------------------------------------------------------------------------
 for _, e in ipairs({ "ADDON_LOADED", "PLAYER_LOGIN", "PLAYER_ENTERING_WORLD", "GROUP_ROSTER_UPDATE",
                      "PLAYER_REGEN_ENABLED", "PLAYER_REGEN_DISABLED", "UNIT_AURA",
-                     "UNIT_THREAT_SITUATION_UPDATE", "SPELLS_CHANGED", "PLAYER_ROLES_ASSIGNED", "PLAYER_TARGET_CHANGED", "PLAYER_FOCUS_CHANGED", "UNIT_SPELLCAST_SENT" }) do
+                     "UNIT_THREAT_SITUATION_UPDATE", "SPELLS_CHANGED", "PLAYER_ROLES_ASSIGNED", "PLAYER_TARGET_CHANGED", "PLAYER_FOCUS_CHANGED", "UNIT_SPELLCAST_SENT",
+                     "UNIT_SPELLCAST_SUCCEEDED", "MODIFIER_STATE_CHANGED", "BAG_UPDATE_DELAYED", "UNIT_PET" }) do
     pcall(PW.RegisterEvent, PW, e)
 end
 
@@ -2014,11 +2091,28 @@ PW:SetScript("OnEvent", function(self, event, arg1, ...)
         C_Timer.After(3, function() try(ApplyBuiltinDefaults) end)
         try(UI.BuildBuffButton)
         try(UI.BuildCureMeButton)
+        try(UI.BuildFiveSec)
         RefreshAll()
         C_Timer.NewTicker(1, function() try(CheckBuffs) end)
         C_Timer.NewTicker(0.25, FastTick)
     elseif event == "UNIT_AURA" then
         if IsGroupUnit(arg1) then UpdateUnit(arg1) end
+        if arg1 == "player" then try(UI.CheckDrinking) end
+    elseif event == "UNIT_SPELLCAST_SUCCEEDED" then
+        if arg1 == "player" then local spellID = select(2, ...); try(UI.OnOwnCast, spellID) end
+    elseif event == "MODIFIER_STATE_CHANGED" then
+        if UI.clickTipFrame then try(UI.RefreshClickTip) end
+    elseif event == "BAG_UPDATE_DELAYED" then
+        if not InCombatLockdown() then try(UI.CheckReagents) end
+    elseif event == "PLAYER_ENTERING_WORLD" then
+        C_Timer.After(0.2, RefreshAll)
+        -- Walking into a dungeon or raid: a fresh reagent check
+        local inInstance, kind = IsInInstance()
+        if inInstance and (kind == "party" or kind == "raid") then
+            C_Timer.After(4, function() try(UI.CheckReagents, false, true) end)
+        end
+    elseif event == "UNIT_PET" then
+        C_Timer.After(0.3, RefreshAll)
     elseif event == "UNIT_SPELLCAST_SENT" then
         local _, unit, target, _, spellID = event, arg1, select(1, ...)
         if arg1 == "player" then try(AnnounceRez, target, spellID) end
@@ -2035,6 +2129,7 @@ PW:SetScript("OnEvent", function(self, event, arg1, ...)
         if IsGroupUnit(arg1) then try(UpdateAggro, arg1) end
     elseif event == "PLAYER_REGEN_DISABLED" then
         DisarmForCombat()
+        C_Timer.After(2, function() try(UI.ProbeCombat) end)
         threatSeen.readable, threatSeen.hidden = 0, 0
     elseif event == "PLAYER_REGEN_ENABLED" then
         if db.aggroReport and (threatSeen.readable + threatSeen.hidden) > 0 then
@@ -2108,8 +2203,19 @@ local function CuresFor(c)
     return table.concat(t, ", ")
 end
 
+-- Is a line starting with this text already on the tooltip? (stops doubles on refresh)
+local function TipHas(pattern)
+    for i = 1, GameTooltip:NumLines() do
+        local fs = _G["GameTooltipTextLeft" .. i]
+        local t = fs and fs:GetText()
+        if t and t:find(pattern) then return true end
+    end
+    return false
+end
+
 function UI.AddCureTip(frame)
     if not db.cureTip then return end
+    if GameTooltip:IsOwned(frame) and TipHas("^Cure with") then return end
     local ov = hooked[frame]
     if not ov or not ov.glow:IsShown() or ov.glow.testing then return end
     local cures = KnownCures()
@@ -2140,6 +2246,330 @@ function UI.AddCureTip(frame)
     end
     if shown == 0 then GameTooltip:AddLine("none of your cures remove " .. dtype, 1, 0.3, 0.3) end
     GameTooltip:Show()
+end
+
+-- Click reminder: hover any portrait to see what each of your clicks does.
+-- Hold Shift, Ctrl or Alt and the list switches to that set. Works in combat.
+local INTERACTIONS = { [1] = "Target them", [2] = "Open their menu" }
+
+local function NiceMods(text)
+    text = (text or ""):lower():gsub("%-", " + ")
+    return (text:gsub("(%a)(%a*)", function(a, b) return a:upper() .. b end))
+end
+
+function UI.AddClickTip(frame)
+    if not db.clickTip or not hooked[frame] then return end
+    if not (C_ClickBindings and C_ClickBindings.GetProfileInfo) then return end
+    local ok, list = pcall(C_ClickBindings.GetProfileInfo)
+    if not ok or type(list) ~= "table" or #list == 0 then return end
+    if GameTooltip:IsOwned(frame) and TipHas("^Your .*clicks") then return end
+
+    local mods
+    if C_ClickBindings.MakeModifiers then
+        local okm, m = pcall(C_ClickBindings.MakeModifiers)
+        if okm then mods = m end
+    end
+    local modText = ""
+    if mods and mods ~= 0 and GetStringFromModifiers then modText = NiceMods(GetStringFromModifiers(mods)) end
+
+    local rows = {}
+    for _, b in ipairs(list) do
+        if b.button and (b.modifiers or 0) == (mods or 0) then
+            local what
+            if b.type == 1 and b.actionID then
+                what = C_Spell and C_Spell.GetSpellName and C_Spell.GetSpellName(b.actionID)
+            elseif b.type == 2 and b.actionID and GetMacroInfo then
+                local name = GetMacroInfo(b.actionID)
+                what = name and ("Macro: " .. name)
+            elseif b.type == 3 then
+                what = INTERACTIONS[b.actionID]
+            end
+            if what then rows[#rows + 1] = { BUTTON_NAMES[b.button] or b.button, what } end
+        end
+    end
+    table.sort(rows, function(a, c) return a[1] < c[1] end)
+
+    if not GameTooltip:IsOwned(frame) or not GameTooltip:IsShown() then
+        GameTooltip:SetOwner(frame, "ANCHOR_RIGHT")
+        UI.tipOwner = frame
+    end
+    GameTooltip:AddLine(" ")
+    GameTooltip:AddLine(modText ~= "" and ("Your " .. modText .. " clicks") or "Your clicks", 1, 0.82, 0)
+    if #rows == 0 then GameTooltip:AddLine("nothing bound", 0.6, 0.6, 0.6) end
+    for _, r in ipairs(rows) do GameTooltip:AddDoubleLine(r[1], r[2], 0.2, 1, 0.2, 1, 1, 1) end
+    if modText == "" then GameTooltip:AddLine("Hold Shift, Ctrl or Alt to see those", 0.55, 0.55, 0.55) end
+    GameTooltip:Show()
+    UI.clickTipFrame = frame
+end
+
+-- Shift / Ctrl / Alt pressed while hovering: rebuild the tooltip for that set
+function UI.RefreshClickTip()
+    local f = UI.clickTipFrame
+    if not f or not db.clickTip or not GameTooltip:IsOwned(f) or not (f.IsMouseOver and f:IsMouseOver()) then return end
+    local h = f:GetScript("OnEnter")
+    if h then pcall(h, f) else GameTooltip:ClearLines() end
+    try(UI.AddCureTip, f)
+    try(UI.AddClickTip, f)
+end
+
+---------------------------------------------------------------------------
+-- Drinking: tell the party you're drinking, so the tank waits
+---------------------------------------------------------------------------
+local DRINKS = { "Drink", "Food & Drink", "Refreshment" }
+local drinking = false
+
+local function GroupChannel()
+    if IsInGroup and LE_PARTY_CATEGORY_INSTANCE and IsInGroup(LE_PARTY_CATEGORY_INSTANCE) then return "INSTANCE_CHAT" end
+    return IsInRaid() and "RAID" or "PARTY"
+end
+
+local function SayToGroup(msg)
+    local send = (C_ChatInfo and C_ChatInfo.SendChatMessage) or SendChatMessage
+    if send then pcall(send, msg, GroupChannel()) end
+end
+
+function UI.CheckDrinking()
+    if InCombatLockdown() then drinking = false return end
+    local now = false
+    for _, name in ipairs(DRINKS) do
+        if FindAuraByName("player", name, "HELPFUL") then now = true break end
+    end
+    if now and not drinking and db.drinkAnnounce and InGroup() and not IsInRaid() then
+        local max, cur = safe(UnitPowerMax("player", 0)), safe(UnitPower("player", 0))
+        local pct = (max and cur and max > 0) and math.floor(cur / max * 100 + 0.5) or nil
+        if safe(UnitPowerType("player")) == 0 and (not pct or pct < 90) then
+            SayToGroup("Drinking" .. (pct and (" (" .. pct .. "% mana)") or "") .. ", one moment")
+        end
+    end
+    drinking = now
+end
+
+---------------------------------------------------------------------------
+-- Reagents: warn before you run out of what your buffs and rez need
+---------------------------------------------------------------------------
+local function ReagentNeeds()
+    local lvl = safe(UnitLevel("player")) or 1
+    local out = {}
+    local function add(id, name, low, why) out[#out + 1] = { id = id, name = name, low = low, why = why } end
+    if KnowsSpell("Prayer of Fortitude") or KnowsSpell("Prayer of Spirit") or KnowsSpell("Prayer of Shadow Protection") then
+        if lvl < 60 and KnowsSpell("Prayer of Fortitude") then add(17028, "Holy Candle", 10, "Prayer of Fortitude") end
+        if lvl >= 56 then add(17029, "Sacred Candle", 10, "group Fortitude, Spirit and Shadow Protection") end
+    end
+    if KnowsSpell("Gift of the Wild") then
+        if lvl >= 60 then add(17026, "Wild Thornroot", 10, "Gift of the Wild") else add(17021, "Wild Berries", 10, "Gift of the Wild") end
+    end
+    if KnowsSpell("Greater Blessing of Might") or KnowsSpell("Greater Blessing of Wisdom") or KnowsSpell("Greater Blessing of Kings") then
+        add(21177, "Symbol of Kings", 20, "Greater Blessings")
+    end
+    if KnowsSpell("Arcane Brilliance") then add(17020, "Arcane Powder", 10, "Arcane Brilliance") end
+    if KnowsSpell("Rebirth") then
+        local seeds = { { 60, 17038, "Ironwood Seed" }, { 50, 17037, "Hornbeam Seed" }, { 40, 17036, "Ashwood Seed" },
+                        { 30, 17035, "Stranglethorn Seed" }, { 20, 17034, "Maple Seed" } }
+        for _, sd in ipairs(seeds) do
+            if lvl >= sd[1] then add(sd[2], sd[3], 2, "Rebirth"); break end
+        end
+    end
+    if KnowsSpell("Reincarnation") then add(17030, "Ankh", 2, "Reincarnation") end
+    if KnowsSpell("Create Soulstone") or KnowsSpell("Create Soulstone (Minor)") then add(6265, "Soul Shard", 3, "Soulstones") end
+    return out
+end
+
+local function ItemCount(id)
+    local fn = (C_Item and C_Item.GetItemCount) or GetItemCount
+    local ok, n = pcall(fn, id)
+    return (ok and safe(n)) or 0
+end
+
+local reagentWarned = {}
+function UI.CheckReagents(force, fresh)
+    if fresh then wipe(reagentWarned) end
+    if not db.reagentCheck and not force then return end
+    local any, lows = false, {}
+    for _, r in ipairs(ReagentNeeds()) do
+        any = true
+        local n = ItemCount(r.id)
+        if n < r.low then
+            if force or not reagentWarned[r.id] then
+                lows[#lows + 1] = "|cffffd100" .. r.name .. "|r: " .. n .. " left (for " .. r.why .. ")"
+            end
+            reagentWarned[r.id] = true
+        else
+            reagentWarned[r.id] = nil
+        end
+    end
+    if #lows > 0 then
+        Print("|cffff8844Low on reagents|r")
+        for _, l in ipairs(lows) do Print("   " .. l) end
+        QueueWarn("reagent", "Low on reagents", "", 1, 0.55, 0.25)
+    elseif force then
+        Print(any and "reagents: you're stocked up." or "reagents: none of your spells need any.")
+    end
+end
+
+---------------------------------------------------------------------------
+-- Five-second rule: after you spend mana, regen pauses for 5 seconds
+---------------------------------------------------------------------------
+local fsrLast = 0
+
+function UI.BuildFiveSec()
+    if UI.fiveSec or not PlayerFrame then return end
+    local c = PlayerFrame.PlayerFrameContent
+    local mb = (c and c.PlayerFrameContentMain and c.PlayerFrameContentMain.ManaBarArea
+        and c.PlayerFrameContentMain.ManaBarArea.ManaBar) or _G.PlayerFrameManaBar
+    local bar = CreateFrame("StatusBar", nil, PlayerFrame)
+    bar:SetStatusBarTexture("Interface\\TargetingFrame\\UI-StatusBar")
+    bar:SetStatusBarColor(0.55, 0.78, 1)
+    bar:SetMinMaxValues(0, 5)
+    bar:SetHeight(3)
+    if mb then
+        bar:SetPoint("TOPLEFT", mb, "BOTTOMLEFT", 0, -1)
+        bar:SetPoint("TOPRIGHT", mb, "BOTTOMRIGHT", 0, -1)
+    else
+        bar:SetPoint("TOPLEFT", PlayerFrame, "BOTTOMLEFT", 100, 22)
+        bar:SetWidth(120)
+    end
+    bar:SetFrameLevel(PlayerFrame:GetFrameLevel() + 8)
+    local bg = bar:CreateTexture(nil, "BACKGROUND")
+    bg:SetAllPoints()
+    bg:SetColorTexture(0, 0, 0, 0.5)
+    bar:Hide()
+    bar:SetScript("OnUpdate", function(self)
+        local left = 5 - (GetTime() - fsrLast)
+        if left <= 0 or not db.fiveSec then self:Hide() else self:SetValue(left) end
+    end)
+    UI.fiveSec = bar
+end
+
+local probe = {}
+
+local function CostsMana(spellID)
+    if not (C_Spell and C_Spell.GetSpellPowerCost) then return true end
+    local ok, costs = pcall(C_Spell.GetSpellPowerCost, spellID)
+    if not ok or type(costs) ~= "table" then return true end
+    for _, c in ipairs(costs) do
+        local t = safe(c.type)
+        if t == nil then return true end -- hidden: assume it did
+        if t == 0 and (safe(c.cost) or 1) > 0 then return true end
+    end
+    return false
+end
+
+function UI.OnOwnCast(spellID)
+    probe.casts = spellID ~= nil and not isSecret(spellID)
+    if not db.fiveSec or not UI.fiveSec then return end
+    local pt = safe(UnitPowerType("player"))
+    if pt ~= nil and pt ~= 0 then return end
+    if spellID == nil or isSecret(spellID) or CostsMana(spellID) then
+        fsrLast = GetTime()
+        UI.fiveSec:SetValue(5)
+        UI.fiveSec:Show()
+    end
+end
+
+---------------------------------------------------------------------------
+-- What Tendwell can see: what the game lets add-ons read, now and in your last fight
+---------------------------------------------------------------------------
+local PROBE_ROWS = {
+    { "health", "Health numbers", "the low health ring still works: the game draws it" },
+    { "mana", "Your mana", "the five-second marker still works" },
+    { "range", "Range to party", "fading still works: the game draws it" },
+    { "threat", "Aggro", "the red ring still works, without sound or text" },
+    { "auraNames", "Buff and debuff names", "glows still work: the game colors them" },
+    { "casts", "Your own casts", "rez announce and the five-second marker need these" },
+    { "clicks", "Your Click Casting list", "the click reminder needs this" },
+}
+
+local function Probe()
+    local r = {}
+    local function readable(v) if v == nil then return nil end return not isSecret(v) end
+    r.health = readable(UnitHealth("player"))
+    r.mana = readable(UnitPower("player", 0))
+    local other = GroupUnits()[2]
+    if other then r.range = readable((UnitInRange(other))) end
+    r.threat = readable(UnitThreatSituation("player"))
+    local ids = AuraIDs("player", "HELPFUL", 1)
+    if ids[1] then
+        local d = AuraData("player", ids[1])
+        r.auraNames = d ~= nil and readable(d.name) or false
+    end
+    r.casts = probe.casts
+    if C_ClickBindings and C_ClickBindings.GetProfileInfo then
+        local ok, list = pcall(C_ClickBindings.GetProfileInfo)
+        r.clicks = ok and type(list) == "table"
+    end
+    return r
+end
+
+function UI.ProbeCombat()
+    if not InCombatLockdown() then return end
+    db.probeCombat = Probe()
+    db.probeCombat.when = date("%b %d, %H:%M")
+end
+
+function UI.ShowProbe()
+    local w = UI.probeWin
+    if not w then
+        w = CreateFrame("Frame", "TendwellProbeWindow", UIParent, "BasicFrameTemplateWithInset")
+        w:SetSize(520, 330)
+        w:SetPoint("CENTER")
+        w:SetFrameStrata("DIALOG")
+        w:SetMovable(true)
+        w:EnableMouse(true)
+        w:RegisterForDrag("LeftButton")
+        w:SetScript("OnDragStart", w.StartMoving)
+        w:SetScript("OnDragStop", w.StopMovingOrSizing)
+        w:SetClampedToScreen(true)
+        local title = type(w.TitleText) == "table" and w.TitleText
+        if not title then
+            title = w:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+            title:SetPoint("TOP", 0, -5)
+        end
+        title:SetText("What Tendwell can see")
+        local hdr = function(text, x)
+            local fs = w:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+            fs:SetPoint("TOPLEFT", x, -36)
+            fs:SetText(text)
+        end
+        hdr("", 20); hdr("Right now", 220); hdr("Last fight", 330)
+        w.rows = {}
+        for i, row in ipairs(PROBE_ROWS) do
+            local y = -36 - i * 32
+            local name = w:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+            name:SetPoint("TOPLEFT", 20, y)
+            name:SetText(row[2])
+            local now = w:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+            now:SetPoint("TOPLEFT", 220, y)
+            local fight = w:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+            fight:SetPoint("TOPLEFT", 330, y)
+            local hint = w:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+            hint:SetPoint("TOPLEFT", 20, y - 15)
+            hint:SetText("If hidden: " .. row[3])
+            w.rows[i] = { key = row[1], now = now, fight = fight }
+        end
+        w.foot = w:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+        w.foot:SetPoint("BOTTOMLEFT", 20, 16)
+        w.foot:SetWidth(340)
+        w.foot:SetJustifyH("LEFT")
+        local again = CreateFrame("Button", nil, w, "UIPanelButtonTemplate")
+        again:SetSize(110, 24)
+        again:SetPoint("BOTTOMRIGHT", -16, 12)
+        again:SetText("Check again")
+        again:SetScript("OnClick", function() UI.ShowProbe() end)
+        UI.probeWin = w
+    end
+    local function Mark(v)
+        if v == true then return "|cff33ff66Readable|r" end
+        if v == false then return "|cffffd100Hidden|r" end
+        return "|cff888888Not seen yet|r"
+    end
+    local now, fight = Probe(), db.probeCombat or {}
+    for _, r in ipairs(w.rows) do
+        r.now:SetText(Mark(now[r.key]))
+        r.fight:SetText(Mark(fight[r.key]))
+    end
+    w.foot:SetText(db.probeCombat and ("Last fight checked " .. (db.probeCombat.when or "")) or
+        "Fight anything once and Tendwell fills in the last column by itself.")
+    w:Show()
 end
 
 ---------------------------------------------------------------------------
@@ -2353,6 +2783,7 @@ function UI.BuildSettings()
             Print("look under AddOns > Tendwell > Cast next missing buff") end },
         { "3", "Check who gets which buff", "Buffs page", function() OpenCat(UI.buffCategory) end },
         { "4", "See it all in action", "Run the test", function() RunTest() end },
+        { "5", "See what the game lets Tendwell read", "What it sees", function() UI.ShowProbe() end },
     }
     for _, st in ipairs(steps) do
         local num = Text("GameFontNormalLarge", st[1], "TOPLEFT", L + 8, y - 2)
@@ -2369,7 +2800,7 @@ function UI.BuildSettings()
         "|cffffd100The buff button|r (or your key) casts whatever is missing next. Out of combat only.",
         "|cffffd100Badges|r on portraits: left-click to fix that person, right-click to change their buff.",
         "|cffffd100Hover a glowing portrait|r to see which of your clicks cures it.",
-        "|cffffd100Type /tw|r to open these settings, |cffffd100/tw test|r to preview everything.",
+        "|cffffd100Cure keys|r (Key Bindings > AddOns > Tendwell) work in combat: cure yourself, or whoever you point at.",
     }) do
         local t = Text("GameFontHighlight", line, "TOPLEFT", L + 8, y)
         t:SetWidth(W - 10)
@@ -2406,7 +2837,7 @@ function UI.BuildSettings()
     y = Option("smartRez", "Smart rez (out of combat)",
         "Left-click a dead party member's portrait to resurrect them. Hover to see which spell it uses.", y)
     y = Option("smartCure", "Smart cure (out of combat)",
-        "Left-click a glowing portrait to cast the right cure on them. Other clicks work as usual. In combat the game locks portrait clicks, so use your Cure yourself key (Key Bindings > AddOns > Tendwell).", y)
+        "Left-click a glowing portrait to cast the right cure on them. Other clicks work as usual. In combat the game locks portrait clicks, so use the two cure keys instead: Cure yourself, and Cure whoever you're pointing at (Key Bindings > AddOns > Tendwell).", y)
 
     y = Section("Health and mana", y - 8)
     local hy = y
@@ -2415,8 +2846,11 @@ function UI.BuildSettings()
     local my = y
     y = Option("lowMana", "Low mana marker", "A small water icon on the portrait of anyone below this much mana.", y)
     Stepper("lowManaPct", 5, 80, 5, function(v) return v .. "%" end, "TOPLEFT", cur, "TOPLEFT", L + W - 130, my)
+    y = Option("fiveSec", "Five-second rule marker", "A thin blue bar under your mana counts down the 5 seconds after you spend mana. When it's gone, your mana is coming back again. Works in combat.", y)
 
     y = Section("More on the portraits", y - 8)
+    y = Option("clickTip", "Click reminder on hover", "Hover any portrait to see what each of your clicks does. Hold Shift, Ctrl or Alt to see those sets. Works in combat.", y)
+    y = Option("petFrames", "Pets too", "Cure glow, low health ring and smart cure on pet portraits, yours and your party's.", y)
     y = Option("hots", "Your heal-over-time icons", "Your HoTs on each portrait with a countdown sweep.", y)
     y = Option("rangeFade", "Fade out-of-range party", "Party portraits go see-through when they're too far to heal.", y)
     y = Option("aggro", "Aggro warning", "Red flash and a sting sound when someone other than the tank gets hit (party only).", y)
@@ -2439,6 +2873,10 @@ function UI.BuildSettings()
     y = Section("What you're told about", y - 8)
     y = Option("deaths", "Deaths", "After combat: a badge on the portrait and a chat line saying who needs a rez.", y)
     y = Option("manaChat", "Low mana after combat", "A chat line listing who is below your low mana level, so you know when to drink.", y)
+    y = Option("drinkAnnounce", "Announce when you drink", "Sit down to drink in a party and Tendwell says \"Drinking (40% mana), one moment\" so the tank waits.", y)
+    local ry = y
+    y = Option("reagentCheck", "Reagent check", "Warns when you're low on what your group buffs and rez need, like candles, berries or Ankhs. Checks again each time you enter a dungeon or raid.", y)
+    Button("Check now", 100, "TOPLEFT", cur, "TOPLEFT", L + W - 110, ry):SetScript("OnClick", function() UI.CheckReagents(true) end)
     y = Option("rezAnnounce", "Announce your rezzes", "Tells your group \"Resurrecting Teren\" so two healers don't rez the same person.", y)
     y = Option("auraCheck", "Paladin aura check", "Paladins: when another paladin joins, one click shows their aura and one more picks a different one for you.", y)
     y = Option("aggroReport", "Aggro test report", "After each fight, says whether the game let Tendwell read aggro. Turn off once you know.", y)

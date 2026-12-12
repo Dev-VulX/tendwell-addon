@@ -3,4 +3,6 @@
 	</Binding>
 	<Binding name="CLICK TendwellCureMeButton:LeftButton" category="ADDONS">
 	</Binding>
+	<Binding name="CLICK TendwellCureHoverButton:LeftButton" category="ADDONS">
+	</Binding>
 </Bindings>
