@@ -254,6 +254,7 @@ local DEFAULTS = {
     warnSeconds = 60,     -- warn this many seconds before one of your buffs runs out
     tank = nil,           -- name of the tank, if roles aren't set in the group
     aggroReport = false,  -- after each fight, say whether threat could be read
+    auraCheck = true,     -- paladins: offer an aura check when another paladin joins
 }
 
 local SOUNDS = {
@@ -1310,6 +1311,7 @@ local function ResolveFree(slot, pickId, cls, taken)
 end
 
 local auraNotice
+local auraCheckBusy = false -- the aura check window is working; it reports itself
 local function NeedsFor(unit)
     local out = {}
     local isMe = UnitIsUnit(unit, "player")
@@ -1324,7 +1326,7 @@ local function NeedsFor(unit)
                 auraNotice = auraNotice or {}
                 for _, c in ipairs(slot.choices) do
                     local who = taken[c.id]
-                    if who and auraNotice[c.id] ~= who then
+                    if who and auraNotice[c.id] ~= who and not auraCheckBusy then
                         local msg = who .. " is running " .. c.single .. ". Pick a different aura."
                         if ch then msg = who .. " is running " .. c.single .. ". Run " .. ch.single .. " instead." end
                         Print(msg); ScreenText(msg, 1, 0.82, 0); Ping("buff")
@@ -1482,6 +1484,13 @@ local function DisarmForCombat()
             UI.buffButton.action = nil
             UI.buffButton:Hide()
         end)
+    end
+    if UI.auraCheck and UI.auraCheck:IsShown() then
+        pcall(function()
+            SetSecureAction(UI.auraCheck.button, nil)
+            UI.auraCheck:Hide()
+        end)
+        UI.auraCheckAfterCombat = true
     end
 end
 
@@ -1894,6 +1903,13 @@ PW:SetScript("OnEvent", function(self, event, arg1, ...)
         for _, unit in ipairs(GroupUnits()) do try(UpdateAggro, unit) end
         C_Timer.After(0.2, RefreshAll)
         C_Timer.After(1.5, function() try(ReportMana) end)
+        if UI.auraCheckAfterCombat then
+            UI.auraCheckAfterCombat = false
+            C_Timer.After(1, function() try(UI.ShowAuraCheckAll) end)
+        end
+    elseif event == "GROUP_ROSTER_UPDATE" then
+        C_Timer.After(1, function() try(UI.CheckNewPaladins) end)
+        C_Timer.After(0.2, RefreshAll)
     else
         C_Timer.After(0.2, RefreshAll)
     end
@@ -2256,6 +2272,7 @@ function UI.BuildSettings()
     y = Option("deaths", "Deaths", "After combat: a badge on the portrait and a chat line saying who needs a rez.", y)
     y = Option("manaChat", "Low mana after combat", "A chat line listing who is below your low mana level, so you know when to drink.", y)
     y = Option("rezAnnounce", "Announce your rezzes", "Tells your group \"Resurrecting Teren\" so two healers don't rez the same person.", y)
+    y = Option("auraCheck", "Paladin aura check", "Paladins: when another paladin joins your group, a small window offers one click to see which aura they run, then one click to run a different one.", y)
     y = Option("aggroReport", "Aggro test report", "After each fight, says whether the game let PartyWatch read aggro. Turn off once you know.", y)
 
     y = Section("Buff timing", y - 8)
@@ -2758,6 +2775,178 @@ function UI.BuildBuffButton()
     end)
     b:Hide()
     UI.buffButton = b
+end
+
+---------------------------------------------------------------------------
+-- Paladin aura check: when another paladin joins, one click drops your aura
+-- for a moment so theirs shows, then one click runs a different one.
+-- (Auras don't stack, and the game only shows one of two matching auras.)
+---------------------------------------------------------------------------
+local function AuraSlot()
+    if MyClass() ~= "PALADIN" then return end
+    for _, sl in ipairs(BUFF_SLOTS.PALADIN) do
+        if sl.id == "aura" then return sl end
+    end
+end
+
+local function MyAuraChoice(slot)
+    for _, c in ipairs(slot.choices) do
+        if FindAuraByName("player", c.single, "HELPFUL|PLAYER") then return c end
+    end
+end
+
+local function OtherPaladins()
+    local list = {}
+    for _, u in ipairs(GroupUnits()) do
+        if not UnitIsUnit(u, "player") and ClassOf(u) == "PALADIN" then
+            local guid = safe(UnitGUID(u))
+            if guid then list[guid] = UnitName(u) or "?" end
+        end
+    end
+    return list
+end
+
+local seenPaladins = {}
+
+function UI.BuildAuraCheck()
+    if UI.auraCheck or InCombatLockdown() then return end
+    local f = CreateFrame("Frame", "PartyWatchAuraCheck", UIParent, "BackdropTemplate")
+    f:SetSize(300, 112)
+    f:SetFrameStrata("DIALOG")
+    f:SetClampedToScreen(true)
+    f:SetMovable(true)
+    f:EnableMouse(true)
+    f:RegisterForDrag("LeftButton")
+    f:SetScript("OnDragStart", f.StartMoving)
+    f:SetScript("OnDragStop", function(self)
+        self:StopMovingOrSizing()
+        local p1, _, p2, x, y = self:GetPoint()
+        db.auraCheckPos = { p1, p2, x, y }
+    end)
+    local pos = db.auraCheckPos
+    if pos then f:SetPoint(pos[1], UIParent, pos[2], pos[3], pos[4])
+    else f:SetPoint("CENTER", UIParent, "CENTER", 0, 120) end
+    if f.SetBackdrop then
+        f:SetBackdrop({ bgFile = "Interface\\DialogFrame\\UI-DialogBox-Background-Dark",
+                        edgeFile = "Interface\\DialogFrame\\UI-DialogBox-Gold-Border",
+                        tile = true, tileSize = 32, edgeSize = 24,
+                        insets = { left = 6, right = 6, top = 6, bottom = 6 } })
+    end
+
+    f.title = f:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+    f.title:SetPoint("TOPLEFT", 16, -14)
+    f.title:SetText("Aura check")
+    local close = CreateFrame("Button", nil, f, "UIPanelCloseButton")
+    close:SetPoint("TOPRIGHT", -2, -2)
+    close:SetScript("OnClick", function() if not InCombatLockdown() then f:Hide() end end)
+
+    f.text = f:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+    f.text:SetPoint("TOPLEFT", 16, -34)
+    f.text:SetPoint("TOPRIGHT", -16, -34)
+    f.text:SetJustifyH("LEFT")
+    f.text:SetJustifyV("TOP")
+    f.text:SetHeight(36)
+
+    local b = CreateFrame("Button", "PartyWatchAuraCheckButton", f, "SecureActionButtonTemplate,UIPanelButtonTemplate")
+    b:SetSize(200, 24)
+    b:SetPoint("BOTTOM", 0, 14)
+    b:RegisterForClicks("LeftButtonUp")
+    f.button = b
+    b:SetScript("PostClick", function()
+        if f.stage == "check" then
+            f.stage = "waiting"
+            b:SetText("Checking...")
+            C_Timer.After(0.8, function() try(UI.AuraCheckResult) end)
+        elseif f.stage == "run" then
+            f.stage = "done"
+            C_Timer.After(0.3, function()
+                auraCheckBusy = false
+                if not InCombatLockdown() then f:Hide() end
+            end)
+        elseif f.stage == "close" then
+            auraCheckBusy = false
+            if not InCombatLockdown() then f:Hide() end
+        end
+    end)
+    f:SetScript("OnHide", function() auraCheckBusy = false end)
+    f:Hide()
+    UI.auraCheck = f
+end
+
+function UI.ShowAuraCheck(names)
+    local slot = AuraSlot()
+    if not slot or InCombatLockdown() then return end
+    UI.BuildAuraCheck()
+    local f = UI.auraCheck
+    if not f then return end
+    local who = table.concat(names, " and ")
+    local mine = MyAuraChoice(slot)
+    f.stage = "check"
+    auraCheckBusy = true
+    if mine then
+        f.text:SetText(who .. (#names > 1 and " are paladins" or " is a paladin") ..
+            " too. Click to drop your " .. mine.single .. " for a moment and see what they run.")
+        SetSecureAction(f.button, { type = "cancelaura", spell = mine.single, unit = "player" })
+    else
+        f.text:SetText(who .. (#names > 1 and " are paladins" or " is a paladin") .. " too. Click to see what they run.")
+        SetSecureAction(f.button, nil)
+    end
+    f.button:SetText("Check auras")
+    f:Show()
+end
+
+function UI.AuraCheckResult()
+    local f, slot = UI.auraCheck, AuraSlot()
+    if not f or not slot or InCombatLockdown() then auraCheckBusy = false return end
+    local taken = AurasOthersRun(slot)
+    local ch = ResolveFree(slot, (PickFor(slot, "player")), "PALADIN", taken)
+    local parts = {}
+    for _, c in ipairs(slot.choices) do
+        if taken[c.id] then parts[#parts + 1] = taken[c.id] .. " is running " .. c.single end
+    end
+    local msg
+    if ch and #parts > 0 then
+        msg = "Running " .. ch.single .. " because " .. table.concat(parts, " and ") .. "."
+    elseif ch then
+        msg = "No other aura found. Running " .. ch.single .. "."
+    else
+        msg = table.concat(parts, " and ") .. ". Every aura you know is already covered."
+    end
+    -- remember these so the regular reminder doesn't repeat them
+    auraNotice = auraNotice or {}
+    for _, c in ipairs(slot.choices) do auraNotice[c.id] = taken[c.id] end
+    f.text:SetText(msg)
+    Print(msg)
+    ScreenText(msg, 1, 0.82, 0)
+    if ch then
+        f.stage = "run"
+        SetSecureAction(f.button, { type = "spell", spell = ch.single, unit = "player" })
+        f.button:SetText("Run " .. ch.single)
+    else
+        f.stage = "close"
+        SetSecureAction(f.button, nil)
+        f.button:SetText("OK")
+    end
+end
+
+function UI.ShowAuraCheckAll()
+    if not db.auraCheck then return end
+    local names = {}
+    for _, n in pairs(OtherPaladins()) do names[#names + 1] = n end
+    if #names > 0 then UI.ShowAuraCheck(names) end
+end
+
+-- Called when the group changes: offer the check once per newly seen paladin
+function UI.CheckNewPaladins()
+    if not db.auraCheck or not AuraSlot() then return end
+    local now, fresh = OtherPaladins(), {}
+    for guid, name in pairs(now) do
+        if not seenPaladins[guid] then fresh[#fresh + 1] = name end
+    end
+    seenPaladins = now
+    if #fresh == 0 then return end
+    if InCombatLockdown() then UI.auraCheckAfterCombat = true return end
+    UI.ShowAuraCheck(fresh)
 end
 
 -- Also listed in the game's AddOns menu on the minimap (the little compartment button),
