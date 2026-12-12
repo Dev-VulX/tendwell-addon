@@ -240,6 +240,7 @@ local DEFAULTS = {
     deaths = true,        -- dead-member reminder after combat
     cureTip = true,       -- hover a glowing portrait to see which click cures it
     smartCure = true,     -- out of combat, left-click a glowing portrait to cast the right cure
+    smartRez = true,      -- out of combat, left-click a dead party member's portrait to rez them
     minimap = true,       -- Tendwell button on the minimap
     lowHealth = true,     -- red ring when someone drops below lowHealthPct
     lowHealthPct = 35,
@@ -648,6 +649,17 @@ local BUILTINS = {
           if on then EnableCAA(); SetCV("CAASayIfTargeted", 1)
           else SetCV("CAASayIfTargeted", 0); MaybeDisableCAA() end
       end },
+    { id = "healthNumbers", group = "frames", label = "Health numbers on portraits",
+      desc = "Blizzard's own health text on your player and party frames. The game draws it, so it keeps working in combat.",
+      get = function() local d = CV("statusTextDisplay"); return d ~= nil and d ~= "NONE" end,
+      set = function(on)
+          SetCV("statusTextDisplay", on and "NUMERIC" or "NONE")
+          SetCV("statusText", on and 1 or 0)
+      end },
+    { id = "raidLost", group = "raid", label = "Health lost on raid frames",
+      desc = "Each raid frame shows how much health that person is missing, like HealBot's deficit numbers. Works in combat.",
+      get = function() return CV("raidFramesHealthText") == "losthealth" end,
+      set = function(on) SetCV("raidFramesHealthText", on and "losthealth" or "none") end },
     { id = "raidDispel", group = "raid", label = "Highlight debuffs you can cure",
       desc = "Blizzard's own animated border on raid frames. Tendwell stops drawing its rings there.",
       get = function() return CVNum("raidFramesDispelIndicatorType") == 1 end,
@@ -943,7 +955,11 @@ local function BuildOverlay(frame)
             if not self.spell then return end
             GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
             GameTooltip:AddLine("Left-click: " .. self.spell, 0.2, 1, 0.2)
-            GameTooltip:AddLine("cures " .. (self.who or "them") .. " (" .. (self.kind or "debuff") .. ")", 0.8, 0.8, 0.8)
+            if self.what == "rez" then
+                GameTooltip:AddLine("brings " .. (self.who or "them") .. " back", 0.8, 0.8, 0.8)
+            else
+                GameTooltip:AddLine("cures " .. (self.who or "them") .. " (" .. (self.kind or "debuff") .. ")", 0.8, 0.8, 0.8)
+            end
             GameTooltip:Show()
         end)
         curer:SetScript("OnLeave", GameTooltip_Hide)
@@ -1040,12 +1056,21 @@ local function ArmCurer(ov, kind)
     local c = ov.curer
     if not c or InCombatLockdown() then return end
     local unit = FrameUnit(ov.frame)
-    local spell = db.smartCure and unit and CureForType(kind) or nil
+    local spell, what
+    if unit and UnitExists(unit) and UnitIsDeadOrGhost(unit) and not UnitIsUnit(unit, "player") then
+        if db.smartRez then
+            for _, r in ipairs(REZ_SPELLS) do
+                if KnowsSpell(r) then spell, what = r, "rez"; break end
+            end
+        end
+    elseif db.smartCure and unit then
+        spell = CureForType(kind)
+    end
     if spell then
         c:SetAttribute("type1", "spell")
         c:SetAttribute("spell1", spell)
         c:SetAttribute("unit", unit)
-        c.spell, c.kind, c.who = spell, kind, UnitLabel(unit)
+        c.spell, c.kind, c.who, c.what = spell, kind, UnitLabel(unit), what
         c:EnableMouse(true)
     else
         c:SetAttribute("type1", nil)
@@ -1927,7 +1952,23 @@ local function RefreshAll()
     try(UpdateRange)
 end
 
+-- Re-arm the portrait click when someone dies or comes back (out of combat only)
+local function CheckDeaths()
+    if InCombatLockdown() then return end
+    for frame, ov in pairs(hooked) do
+        if ov.curer then
+            local unit = FrameUnit(frame)
+            local dead = unit and UnitExists(unit) and UnitIsDeadOrGhost(unit) or false
+            if dead ~= ov.wasDead then
+                ov.wasDead = dead
+                ArmCurer(ov, ov.dispelType)
+            end
+        end
+    end
+end
+
 local function FastTick()
+    try(CheckDeaths)
     for _, unit in ipairs(GroupUnits()) do try(UpdateAggro, unit) end
     try(UpdateRange)
     try(UpdateVitals)
@@ -2348,6 +2389,8 @@ function UI.BuildSettings()
         "A pulsing ring around the portrait: blue magic, purple curse, green poison, brown disease. Works in combat.", y)
     y = Option("cureTip", "Cure reminder on hover",
         "Hover a glowing portrait to see which of your clicks removes it.", y)
+    y = Option("smartRez", "Smart rez (out of combat)",
+        "Left-click a dead party member's portrait to resurrect them. Hover to see which spell it uses.", y)
     y = Option("smartCure", "Smart cure (out of combat)",
         "Left-click a glowing portrait to cast the right cure on them. Other clicks work as usual. In combat the game locks portrait clicks, so use your Cure yourself key (Key Bindings > AddOns > Tendwell).", y)
 
@@ -2440,6 +2483,11 @@ function UI.BuildSettings()
     local vol = Text("GameFontHighlightSmall", "Voice, speed and volume: Options > Accessibility > Audio (Combat Audio Alerts).", "TOPLEFT", L + 8, y + 4)
     vol:SetTextColor(0.6, 0.6, 0.6)
     y = y - 16
+
+    y = Section("Player and party frames", y - 8)
+    for _, b in ipairs(UI.BUILTINS) do
+        if b.group == "frames" then y = BuiltinOption(b, y) end
+    end
 
     y = Section("Raid frames", y - 8)
     for _, b in ipairs(UI.BUILTINS) do
