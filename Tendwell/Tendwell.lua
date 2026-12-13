@@ -2350,7 +2350,7 @@ local DRINK_LINES = {
 }
 local lastDrinkLine
 local lastOtherDrink = -1000 -- when another Tendwell user in the group last announced
-local DRINK_QUIET = 30       -- seconds to stay quiet after someone else said it
+local DRINK_QUIET = 20       -- quiet only for that same drink break, then anyone can speak again
 
 -- Another Tendwell user said they're drinking
 function UI.OnAddonMessage(prefix, msg, channel, sender)
