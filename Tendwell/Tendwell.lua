@@ -7,6 +7,8 @@
 --   * a badge when one of your buffs is missing / expiring, or when someone is dead
 --   * chat lines, on-screen warnings and a different sound for each kind of alert
 --   * drag an item from your bags onto a portrait to open a trade window
+--   * threat warnings (before you pull, or when you lose aggro as the tank)
+--   * one-press mana and healing potion buttons that pick your best item
 -- Healing clicks come from the game's own Click Casting, which already works on these frames.
 
 local ADDON = ...
@@ -14,6 +16,8 @@ BINDING_HEADER_TENDWELL = "Tendwell"
 _G["BINDING_NAME_CLICK TendwellBuffButton:LeftButton"] = "Cast next missing buff"
 _G["BINDING_NAME_CLICK TendwellCureMeButton:LeftButton"] = "Cure yourself (works in combat)"
 _G["BINDING_NAME_CLICK TendwellCureHoverButton:LeftButton"] = "Cure whoever you're pointing at (works in combat)"
+_G["BINDING_NAME_CLICK TendwellManaPotionButton:LeftButton"] = "Use your best mana potion (works in combat)"
+_G["BINDING_NAME_CLICK TendwellHealthPotionButton:LeftButton"] = "Use your best Healthstone or healing potion (works in combat)"
 local PW = CreateFrame("Frame")
 local UI = {} -- settings screen and tooltip state
 local db
@@ -263,6 +267,10 @@ local DEFAULTS = {
     tank = nil,           -- name of the tank, if roles aren't set in the group
     aggroReport = false,  -- after each fight, say whether threat could be read
     auraCheck = true,     -- paladins: offer an aura check when another paladin joins
+    threatWarn = true,    -- warn before you pull a mob off the tank (healing pulls threat too)
+    threatWarnPct = 80,   -- ...at this much of the tank's threat
+    lostAggro = true,     -- when you tank: warn when your target turns away from you
+    potionButtons = true, -- on-screen mana and healing potion buttons
 }
 
 local SOUNDS = {
@@ -271,8 +279,9 @@ local SOUNDS = {
     aggro  = 37666,  -- boss whisper sting: "someone pulled aggro"
     dead   = 12867,  -- same chime as rebuffing: an after-combat chore
     reagent = 12867, -- low on reagents: same chime
+    threat = 37666,  -- close to pulling / lost aggro: same sting as aggro
 }
-local SOUND_GAP = { debuff = 2, buff = 2, aggro = 1.5, dead = 2 } -- seconds between repeats
+local SOUND_GAP = { debuff = 2, buff = 2, aggro = 1.5, dead = 2, threat = 3 } -- seconds between repeats
 
 local DISPEL_COLORS = {
     Magic   = { 0.20, 0.60, 1.00 },
@@ -483,6 +492,15 @@ local function IsHealer(unit)
         if name and name:lower() == db.healer:lower() then return true end
     end
     return false
+end
+
+-- You count as the tank when your role says so, or you're in a tanking form:
+-- Bear / Dire Bear Form (form ID 5) or a warrior's Defensive Stance (18).
+local TANK_FORMS = { [5] = true, [18] = true }
+local function SelfTanking()
+    if IsTank("player") then return true end
+    local form = GetShapeshiftFormID and safe(GetShapeshiftFormID())
+    return form ~= nil and TANK_FORMS[form] == true
 end
 
 local function KnownTank()
@@ -698,6 +716,27 @@ local BUILTINS = {
       desc = "Hides every other debuff icon on raid frames. Cleaner, but you may miss a boss debuff. Off by default.",
       get = function() return CVNum("raidFramesDisplayOnlyDispellableDebuffs") == 1 end,
       set = function(on) SetCV("raidFramesDisplayOnlyDispellableDebuffs", on and 1 or 0) end },
+    -- Combat helpers other add-ons used to do. The game draws these itself, so they work in combat.
+    { id = "cdNumbers", group = "combat", cvar = "countdownForCooldowns", label = "Cooldown numbers on your buttons",
+      desc = "Seconds left, written on each action button that's cooling down (what OmniCC used to do).",
+      get = function() return CVNum("countdownForCooldowns") == 1 end,
+      set = function(on) SetCV("countdownForCooldowns", on and 1 or 0) end },
+    { id = "healNumbers", group = "combat", cvar = "floatingCombatTextCombatHealing", label = "Your heals as floating numbers",
+      desc = "Each heal you cast pops up as a green number over the person you healed.",
+      get = function() return CVNum("floatingCombatTextCombatHealing") == 1 end,
+      set = function(on) SetCV("floatingCombatTextCombatHealing", on and 1 or 0) end },
+    { id = "selfText", group = "combat", cvar = "enableFloatingCombatText", label = "Combat text around you",
+      desc = "Damage and heals you take, dodges, resists and so on, scrolling beside your character. Off by default; it gets busy.",
+      get = function() return CVNum("enableFloatingCombatText") == 1 end,
+      set = function(on) SetCV("enableFloatingCombatText", on and 1 or 0) end },
+    { id = "threatNumbers", group = "combat", cvar = "threatShowNumeric", label = "Your threat % on the target frame",
+      desc = "How close you are to pulling your target, as a percent on top of its frame. The game keeps it up to date in combat, even when Tendwell can't read it.",
+      get = function() return CVNum("threatShowNumeric") == 1 end,
+      set = function(on) SetCV("threatShowNumeric", on and 1 or 0) end },
+    { id = "threatGlow", group = "combat", cvar = "threatWarning", label = "Threat glow on your portrait",
+      desc = "Your own portrait glows yellow, then red, as a mob's attention turns to you.",
+      get = function() return CVNum("threatWarning") > 0 end,
+      set = function(on) SetCV("threatWarning", on and 3 or 0) end },
 }
 UI.BUILTINS = BUILTINS
 
@@ -708,11 +747,33 @@ local function RaidDispelByGame() return CVNum("raidFramesDispelIndicatorType") 
 local function ApplyBuiltinDefaults()
     if db.builtinsApplied or InCombatLockdown() then return end
     for _, b in ipairs(BUILTINS) do
-        if b.id ~= "raidOnlyDispel" and b.id ~= "speakAggro" then pcall(b.set, true) end
+        if b.id ~= "raidOnlyDispel" and b.id ~= "speakAggro" and b.group ~= "combat" then pcall(b.set, true) end
     end
     db.builtinsApplied = true
     Print("turned on Blizzard's spoken party health alerts and raid frame helpers - see Tendwell > Blizzard to change them")
 end
+
+-- 2.5: the combat helpers, switched on once (existing settings are left alone after that)
+local COMBAT_DEFAULTS = { cdNumbers = true, healNumbers = true, threatNumbers = true }
+local function BuiltinAvailable(b)
+    if not b.cvar then return true end
+    local ok, v = pcall(CV, b.cvar)
+    return ok and v ~= nil
+end
+local function ApplyCombatDefaults()
+    if db.combatBuiltinsApplied or InCombatLockdown() then return end
+    local turned = {}
+    for _, b in ipairs(BUILTINS) do
+        if COMBAT_DEFAULTS[b.id] and BuiltinAvailable(b) and not b.get() then
+            if pcall(b.set, true) and b.get() then turned[#turned + 1] = b.label:lower() end
+        end
+    end
+    db.combatBuiltinsApplied = true
+    if #turned > 0 then
+        Print("turned on " .. table.concat(turned, ", ") .. " - see Tendwell > Blizzard to change them")
+    end
+end
+UI.BuiltinAvailable = BuiltinAvailable
 
 ---------------------------------------------------------------------------
 -- In-combat display. WoW Forever blocks add-ons from READING buffs and
@@ -1235,7 +1296,7 @@ local function UpdateAggro(unit)
     local active
     if UnitIsUnit(unit, "player") then
         -- You: warn when a mob turns on you (unless you're the tank)
-        active = db.selfAggro and UnitAffectingCombat("player") and not IsTank("player")
+        active = db.selfAggro and UnitAffectingCombat("player") and not SelfTanking()
             and (InGroup() or db.selfAggroSolo)
     else
         active = db.aggro and InGroup() and UnitAffectingCombat("player") and not IsTank(unit) and KnownTank()
@@ -2025,6 +2086,7 @@ local function RefreshAll()
     end
     try(CheckBuffs)
     try(UpdateRange)
+    if not InCombatLockdown() and UI.UpdatePotions then try(UI.UpdatePotions) end
 end
 
 -- Re-arm the portrait click when someone dies or comes back (out of combat only)
@@ -2047,6 +2109,7 @@ local function FastTick()
     for _, unit in ipairs(GroupUnits()) do try(UpdateAggro, unit) end
     try(UpdateRange)
     try(UpdateVitals)
+    if UI.CheckThreat then try(UI.CheckThreat) end
 end
 
 local function IsGroupUnit(unit)
@@ -2060,7 +2123,8 @@ end
 for _, e in ipairs({ "ADDON_LOADED", "PLAYER_LOGIN", "PLAYER_ENTERING_WORLD", "GROUP_ROSTER_UPDATE",
                      "PLAYER_REGEN_ENABLED", "PLAYER_REGEN_DISABLED", "UNIT_AURA",
                      "UNIT_THREAT_SITUATION_UPDATE", "SPELLS_CHANGED", "PLAYER_ROLES_ASSIGNED", "PLAYER_TARGET_CHANGED", "PLAYER_FOCUS_CHANGED", "UNIT_SPELLCAST_SENT",
-                     "UNIT_SPELLCAST_SUCCEEDED", "MODIFIER_STATE_CHANGED", "BAG_UPDATE_DELAYED", "UNIT_PET", "CHAT_MSG_ADDON" }) do
+                     "UNIT_SPELLCAST_SUCCEEDED", "MODIFIER_STATE_CHANGED", "BAG_UPDATE_DELAYED", "UNIT_PET", "CHAT_MSG_ADDON",
+                     "BAG_UPDATE_COOLDOWN", "UPDATE_BINDINGS" }) do
     pcall(PW.RegisterEvent, PW, e)
 end
 
@@ -2089,10 +2153,13 @@ PW:SetScript("OnEvent", function(self, event, arg1, ...)
         try(UI.BuildSettings)
         try(UI.BuildMinimapButton)
         try(UI.HookUnitMenus)
-        C_Timer.After(3, function() try(ApplyBuiltinDefaults) end)
+        C_Timer.After(3, function() try(ApplyBuiltinDefaults); try(ApplyCombatDefaults) end)
         try(UI.BuildBuffButton)
         try(UI.BuildCureMeButton)
         try(UI.BuildFiveSec)
+        try(UI.BuildPotions)
+        -- item names can arrive a moment after login: look at the bags again
+        C_Timer.After(5, function() if not InCombatLockdown() then try(UI.UpdatePotions) end end)
         RefreshAll()
         C_Timer.NewTicker(1, function() try(CheckBuffs) end)
         C_Timer.NewTicker(0.25, FastTick)
@@ -2106,7 +2173,12 @@ PW:SetScript("OnEvent", function(self, event, arg1, ...)
     elseif event == "MODIFIER_STATE_CHANGED" then
         if UI.clickTipFrame then try(UI.RefreshClickTip) end
     elseif event == "BAG_UPDATE_DELAYED" then
-        if not InCombatLockdown() then try(UI.CheckReagents) end
+        if not InCombatLockdown() then try(UI.CheckReagents); try(UI.UpdatePotions)
+        else try(UI.UpdatePotionCooldowns) end
+    elseif event == "BAG_UPDATE_COOLDOWN" then
+        try(UI.UpdatePotionCooldowns)
+    elseif event == "UPDATE_BINDINGS" then
+        try(UI.UpdatePotions)
     elseif event == "PLAYER_ENTERING_WORLD" then
         C_Timer.After(0.2, RefreshAll)
         -- Walking into a dungeon or raid: a fresh reagent check
@@ -2514,11 +2586,261 @@ function UI.OnOwnCast(spellID)
     probe.casts = spellID ~= nil and not isSecret(spellID)
     if not db.fiveSec or not UI.fiveSec then return end
     local pt = safe(UnitPowerType("player"))
-    if pt ~= nil and pt ~= 0 then return end
+    -- Druids keep their mana in Bear and Cat Form, and shifting costs mana, so they always count
+    if pt ~= nil and pt ~= 0 and MyClass() ~= "DRUID" then return end
     if spellID == nil or isSecret(spellID) or CostsMana(spellID) then
         fsrLast = GetTime()
         UI.fiveSec:SetValue(5)
         UI.fiveSec:Show()
+    end
+end
+
+---------------------------------------------------------------------------
+-- Threat: a warning before you pull a mob off the tank (healing makes threat
+-- too), and, when you tank, a warning the moment your target turns away.
+-- Only when the game lets add-ons read threat; the game's own threat % on the
+-- target frame (Blizzard page) keeps working either way.
+---------------------------------------------------------------------------
+local threatWarned, threatGUID, tankingGUID = false, nil, nil
+
+function UI.CheckThreat()
+    local fighting = UnitAffectingCombat("player") and UnitExists("target") and UnitCanAttack("player", "target")
+        and not UnitIsDeadOrGhost("target")
+    if not fighting then threatWarned, threatGUID, tankingGUID = false, nil, nil return end
+    local ok, isTanking, _, scaled = pcall(UnitDetailedThreatSituation, "player", "target")
+    if not ok then return end
+    if scaled ~= nil then probe.threatPct = not isSecret(scaled) end
+    isTanking, scaled = safe(isTanking), safe(scaled)
+    local guid = safe(UnitGUID("target"))
+    if guid ~= threatGUID then threatWarned, threatGUID = false, guid end
+    local name = safe(UnitName("target")) or "your target"
+
+    if SelfTanking() then
+        if not db.lostAggro or not InGroup() then tankingGUID = nil return end
+        if isTanking == true then
+            tankingGUID = guid
+        elseif isTanking == false and guid and tankingGUID == guid then
+            tankingGUID = nil
+            local who = safe(UnitName("targettarget"))
+            local msg = "Lost aggro: " .. name .. (who and (" is on " .. who) or "")
+            ScreenText(msg, 1, 0.2, 0.2)
+            if db.chat then Print("|cffff4040" .. msg .. "|r") end
+            Ping("threat")
+        end
+        return
+    end
+
+    tankingGUID = nil
+    if not db.threatWarn or not InGroup() or isTanking == true or not scaled then return end
+    if scaled >= db.threatWarnPct then
+        if not threatWarned then
+            threatWarned = true
+            ScreenText("Ease off: " .. math.floor(scaled) .. "% threat on " .. name, 1, 0.55, 0)
+            Ping("threat")
+        end
+    elseif scaled < db.threatWarnPct - 15 then
+        threatWarned = false -- dropped well back: warn again next time
+    end
+end
+
+---------------------------------------------------------------------------
+-- Potion buttons: one always uses your best mana potion (or mana gem / rune),
+-- one your best Healthstone or healing potion. They work in combat and each
+-- has its own key. Out of combat Tendwell picks the item from your bags; the
+-- game locks the choice during a fight.
+---------------------------------------------------------------------------
+local POTIONS = {
+    { id = "mana", button = "TendwellManaPotionButton", label = "Mana", fallback = 134851,
+      noMana = { WARRIOR = true, ROGUE = true },
+      -- higher rank first: mage gems are free and on their own cooldown
+      ranks = { { "Mana Ruby", 3 }, { "Mana Citrine", 3 }, { "Mana Jade", 3 }, { "Mana Agate", 3 }, { "Mana Emerald", 3 },
+                { "Mana Potion", 2 }, { "Demonic Rune", 1 }, { "Dark Rune", 1 } } },
+    { id = "health", button = "TendwellHealthPotionButton", label = "Healing", fallback = 134830,
+      ranks = { { "Healthstone", 3 }, { "Healing Potion", 2 }, { "Healing Draught", 2 }, { "Whipper Root Tuber", 1 } } },
+}
+UI.potionPick = {}
+
+local function ItemInfo(id)
+    local name, level
+    if C_Item and C_Item.GetItemInfo then
+        local ok, n, _, _, _, minLevel = pcall(C_Item.GetItemInfo, id)
+        if ok then name, level = n, minLevel end
+    elseif GetItemInfo then
+        local n, _, _, _, minLevel = GetItemInfo(id)
+        name, level = n, minLevel
+    end
+    if not name and C_Item and C_Item.GetItemNameByID then name = C_Item.GetItemNameByID(id) end
+    return name, level or 0
+end
+
+local function ItemCountOf(id)
+    local n = (C_Item and C_Item.GetItemCount and C_Item.GetItemCount(id)) or (GetItemCount and GetItemCount(id)) or 0
+    return safe(n) or 0
+end
+
+-- Best item in your bags for one kind: { id, name, icon, count } or nil
+local function BestPotion(kind)
+    if not (C_Container and C_Container.GetContainerNumSlots) then return nil end
+    local best, bestScore
+    for bag = 0, (NUM_BAG_SLOTS or 4) do
+        for slot = 1, (C_Container.GetContainerNumSlots(bag) or 0) do
+            local info = C_Container.GetContainerItemInfo(bag, slot)
+            local id = info and safe(info.itemID)
+            if id then
+                local name, level = ItemInfo(id)
+                name = safe(name)
+                if name then
+                    for _, r in ipairs(kind.ranks) do
+                        if name:find(r[1], 1, true) and not name:find("Elixir", 1, true) then
+                            local score = r[2] * 1000 + (safe(level) or 0)
+                            if not best or score > bestScore then
+                                best = { id = id, name = name, icon = safe(info.iconFileID) }
+                                bestScore = score
+                            end
+                            break
+                        end
+                    end
+                end
+            end
+        end
+    end
+    if best then best.count = ItemCountOf(best.id) end
+    return best
+end
+
+local function PotionKey(kind)
+    local key = GetBindingKey and GetBindingKey("CLICK " .. kind.button .. ":LeftButton")
+    if not key then return nil end
+    return (GetBindingText and GetBindingText(key, true)) or key
+end
+
+local function PotionCooldown(b)
+    local pick = b.pick
+    if not pick then b.cd:Clear() return end
+    local ok = pcall(function()
+        local start, duration = C_Container.GetItemCooldown(pick.id)
+        if isSecret(start) or isSecret(duration) then probe.itemCD = false else probe.itemCD = true end
+        b.cd:SetCooldown(start, duration)
+    end)
+    if not ok then b.cd:Clear() end
+end
+
+function UI.BuildPotions()
+    if UI.potionBar or InCombatLockdown() then return end
+    local bar = CreateFrame("Frame", "TendwellPotionBar", UIParent)
+    bar:SetSize(70, 32)
+    bar:SetMovable(true)
+    bar:SetClampedToScreen(true)
+    local pos = db.potionBarPos
+    if pos then bar:SetPoint(pos[1], UIParent, pos[2], pos[3], pos[4])
+    else bar:SetPoint("CENTER", UIParent, "CENTER", 0, -215) end
+    bar.buttons = {}
+    for i, kind in ipairs(POTIONS) do
+        local b = CreateFrame("Button", kind.button, bar, "SecureActionButtonTemplate")
+        b:SetSize(32, 32)
+        -- Fire once: on key press if the game is set to cast on key down, else on release
+        local down = GetCVarBool and GetCVarBool("ActionButtonUseKeyDown")
+        b:RegisterForClicks(down and "AnyDown" or "AnyUp")
+        b:RegisterForDrag("LeftButton")
+        local edge = b:CreateTexture(nil, "BACKGROUND")
+        edge:SetColorTexture(0, 0, 0, 1)
+        edge:SetPoint("TOPLEFT", -2, 2)
+        edge:SetPoint("BOTTOMRIGHT", 2, -2)
+        local gold = b:CreateTexture(nil, "BORDER")
+        gold:SetColorTexture(i == 1 and 0.35 or 0.9, i == 1 and 0.6 or 0.25, i == 1 and 1 or 0.25, 1)
+        gold:SetPoint("TOPLEFT", -1, 1)
+        gold:SetPoint("BOTTOMRIGHT", 1, -1)
+        b.icon = b:CreateTexture(nil, "ARTWORK")
+        b.icon:SetAllPoints()
+        b.icon:SetTexCoord(0.07, 0.93, 0.07, 0.93)
+        b:SetHighlightTexture("Interface\\Buttons\\ButtonHilight-Square", "ADD")
+        b:SetPushedTexture("Interface\\Buttons\\UI-Quickslot-Depress")
+        b.cd = CreateFrame("Cooldown", nil, b, "CooldownFrameTemplate")
+        b.cd:SetAllPoints()
+        b.count = b:CreateFontString(nil, "OVERLAY", "NumberFontNormal")
+        b.count:SetPoint("BOTTOMRIGHT", -1, 2)
+        b.hotkey = b:CreateFontString(nil, "OVERLAY", "NumberFontNormalSmallGray")
+        b.hotkey:SetPoint("TOPRIGHT", -1, -2)
+        b.kind = kind
+        b:SetScript("OnDragStart", function() if IsShiftKeyDown() and not InCombatLockdown() then bar:StartMoving() end end)
+        b:SetScript("OnDragStop", function()
+            bar:StopMovingOrSizing()
+            local p1, _, p2, x, y = bar:GetPoint()
+            db.potionBarPos = { p1, p2, x, y }
+        end)
+        b:SetScript("OnEnter", function(self)
+            GameTooltip:SetOwner(self, "ANCHOR_TOP")
+            if self.pick then
+                pcall(GameTooltip.SetItemByID, GameTooltip, self.pick.id)
+                GameTooltip:AddLine(" ")
+                GameTooltip:AddLine("Your best " .. kind.label:lower() .. " item right now", 0.4, 1, 0.5)
+            else
+                GameTooltip:AddLine(kind.label .. " potion", 1, 1, 1)
+                GameTooltip:AddLine("None in your bags", 1, 0.3, 0.3)
+            end
+            local key = PotionKey(kind)
+            GameTooltip:AddLine(key and ("Click, or press " .. key) or "Click it, or give it a key: Key Bindings > AddOns > Tendwell", 0.6, 0.6, 0.6, true)
+            GameTooltip:AddLine("Shift-drag to move", 0.6, 0.6, 0.6)
+            GameTooltip:Show()
+        end)
+        b:SetScript("OnLeave", GameTooltip_Hide)
+        bar.buttons[i] = b
+    end
+    bar:Hide()
+    UI.potionBar = bar
+end
+
+-- Out of combat: pick the item for each button and lay the bar out
+function UI.UpdatePotions()
+    local bar = UI.potionBar
+    if not bar then return end
+    local cls = MyClass()
+    local shownCount = 0
+    for _, b in ipairs(bar.buttons) do
+        local kind = b.kind
+        local wanted = not (kind.noMana and kind.noMana[cls])
+        local pick = wanted and BestPotion(kind) or nil
+        UI.potionPick[kind.id] = pick
+        if not InCombatLockdown() then
+            b.pick = pick
+            if pick then
+                b:SetAttribute("type", "item")
+                b:SetAttribute("item", pick.name)
+            else
+                b:SetAttribute("type", nil)
+                b:SetAttribute("item", nil)
+            end
+            b:ClearAllPoints()
+            if wanted then
+                b:SetPoint("LEFT", bar, "LEFT", shownCount * 38, 0)
+                shownCount = shownCount + 1
+                b:Show()
+            else
+                b:Hide()
+            end
+        end
+        b.icon:SetTexture((pick and pick.icon) or kind.fallback)
+        b.icon:SetDesaturated(pick == nil)
+        b.count:SetText(pick and pick.count > 1 and pick.count or "")
+        b.hotkey:SetText(PotionKey(kind) or "")
+        PotionCooldown(b)
+    end
+    if not InCombatLockdown() then
+        bar:SetWidth(math.max(32, shownCount * 38 - 6))
+        bar:SetShown(db.potionButtons and shownCount > 0)
+    end
+end
+
+function UI.UpdatePotionCooldowns()
+    local bar = UI.potionBar
+    if not bar then return end
+    for _, b in ipairs(bar.buttons) do
+        PotionCooldown(b)
+        if b.pick then
+            local n = ItemCountOf(b.pick.id)
+            b.count:SetText(n > 1 and n or "")
+            b.icon:SetDesaturated(n == 0)
+        end
     end
 end
 
@@ -2533,6 +2855,8 @@ local PROBE_ROWS = {
     { "auraNames", "Buff and debuff names", "glows still work: the game colors them" },
     { "casts", "Your own casts", "rez announce and the five-second marker need these" },
     { "clicks", "Your Click Casting list", "the click reminder needs this" },
+    { "threatPct", "Threat % on your target", "no threat warnings, but the game's own % still shows" },
+    { "itemCD", "Potion cooldowns", "potion buttons still work, without the sweep" },
 }
 
 local function Probe()
@@ -2549,6 +2873,19 @@ local function Probe()
         r.auraNames = d ~= nil and readable(d.name) or false
     end
     r.casts = probe.casts
+    -- Threat and potion cooldowns: read fresh when there's something to read,
+    -- otherwise what was seen last (in a fight, from the live checks)
+    r.threatPct = probe.threatPct
+    if UnitExists("target") and UnitCanAttack("player", "target") then
+        local ok, _, _, scaled = pcall(UnitDetailedThreatSituation, "player", "target")
+        if ok and scaled ~= nil then r.threatPct = not isSecret(scaled) end
+    end
+    r.itemCD = probe.itemCD
+    local pick = UI.potionPick.mana or UI.potionPick.health
+    if pick and C_Container and C_Container.GetItemCooldown then
+        local ok, start = pcall(C_Container.GetItemCooldown, pick.id)
+        if ok and start ~= nil then r.itemCD = not isSecret(start) end
+    end
     if C_ClickBindings and C_ClickBindings.GetProfileInfo then
         local ok, list = pcall(C_ClickBindings.GetProfileInfo)
         r.clicks = ok and type(list) == "table"
@@ -2566,7 +2903,7 @@ function UI.ShowProbe()
     local w = UI.probeWin
     if not w then
         w = CreateFrame("Frame", "TendwellProbeWindow", UIParent, "BasicFrameTemplateWithInset")
-        w:SetSize(520, 330)
+        w:SetSize(560, 120 + #PROBE_ROWS * 32)
         w:SetPoint("CENTER")
         w:SetFrameStrata("DIALOG")
         w:SetMovable(true)
@@ -2857,6 +3194,7 @@ function UI.BuildSettings()
         "|cffffd100Badges|r on portraits: left-click to fix that person, right-click to change their buff.",
         "|cffffd100Hover a glowing portrait|r to see which of your clicks cures it.",
         "|cffffd100Cure keys|r (Key Bindings > AddOns > Tendwell) work in combat: cure yourself, or whoever you point at.",
+        "|cffffd100Potion buttons|r always use your best mana or healing item. Give them keys too (Combat page).",
     }) do
         local t = Text("GameFontHighlight", line, "TOPLEFT", L + 8, y)
         t:SetWidth(W - 10)
@@ -2946,6 +3284,65 @@ function UI.BuildSettings()
     EndPage(alertsPage, y - 40)
 
     -----------------------------------------------------------------------
+    -- Combat: threat and potions
+    -----------------------------------------------------------------------
+    local combatPage = NewPage("Combat", "Tendwell", true)
+    PageHeader("Combat", "Threat warnings and one-press potions. WoW Forever limits what add-ons can read in a fight, so each one says what it still does when the game hides something.")
+
+    y = Section("Threat", -96)
+    local ty = y
+    y = Option("threatWarn", "Warn before you pull threat",
+        "Healing makes threat too. When you reach this much of the tank's threat on your target, Tendwell flashes \"Ease off\" with a sting, once per mob. Groups only. Needs the game to let add-ons read threat (see \"What it sees\" on the Home page).", y)
+    Stepper("threatWarnPct", 50, 100, 5, function(v) return v .. "%" end, "TOPLEFT", cur, "TOPLEFT", L + W - 130, ty)
+    y = Option("lostAggro", "Lost aggro warning when you tank",
+        "When you're the tank, a warning the moment your target turns to someone else, and who it's on now. You count as the tank when your group role says so, when your name is in Tank on the Home page, or in Bear Form or Defensive Stance.", y)
+    local tn = Text("GameFontHighlightSmall", "Tip: turn on \"Your threat % on the target frame\" on the Blizzard page. The game draws it, so it keeps working in combat even when Tendwell can't read threat.", "TOPLEFT", L + 8, y)
+    tn:SetWidth(W - 10)
+    tn:SetTextColor(0.6, 0.85, 1)
+    y = y - math.max(20, math.ceil(tn:GetStringHeight() or 0) + 8)
+
+    y = Section("Potions", y - 8)
+    local py = y
+    y = Option("potionButtons", "Potion buttons",
+        "Two buttons: one uses your best mana item (mana gem, mana potion, then Demonic Rune), the other your best Healthstone or healing potion. Tendwell picks from your bags by itself. They work in combat. Shift-drag to move them.", y)
+    Button("Pick keys", 100, "TOPLEFT", cur, "TOPLEFT", L + W - 110, py):SetScript("OnClick", function()
+        if SettingsPanel and SettingsPanel.keybindingsCategory then OpenCat(SettingsPanel.keybindingsCategory) end
+        Print("look under AddOns > Tendwell > Use your best mana potion / healing potion")
+    end)
+    local pickText = Text("GameFontHighlight", "", "TOPLEFT", L + 34, y)
+    pickText:SetWidth(W - 44)
+    refreshers[#refreshers + 1] = function()
+        try(UI.UpdatePotions)
+        local function Line(id, label)
+            local p = UI.potionPick[id]
+            if p then return label .. ": |cffffffff" .. p.name .. "|r |cff888888(" .. p.count .. " in bags)|r" end
+            return label .. ": |cff888888none in bags|r"
+        end
+        local lines = {}
+        if not (POTIONS[1].noMana[MyClass()]) then lines[#lines + 1] = Line("mana", "|cff4fa3ffMana|r") end
+        lines[#lines + 1] = Line("health", "|cffff5050Healing|r")
+        pickText:SetText(table.concat(lines, "\n"))
+    end
+    y = y - 46
+    local kn = Text("GameFontHighlightSmall", "Your keys work even with the buttons turned off. The item is picked out of combat: if a stack runs out mid-fight, the next one is picked when the fight ends.", "TOPLEFT", L + 8, y)
+    kn:SetWidth(W - 10)
+    kn:SetTextColor(0.7, 0.7, 0.7)
+    y = y - math.max(20, math.ceil(kn:GetStringHeight() or 0) + 8)
+
+    y = Section("Already in the game", y - 8)
+    for _, line in ipairs({
+        "|cffffd100Swing timer and damage meter|r come with WoW Forever: Options > Advanced.",
+        "|cffffd100Cooldown numbers, your heals as numbers, threat %|r: on the Blizzard page.",
+        "|cffffd100Mana ticks|r don't exist in WoW Forever: mana comes back smoothly. The five-second rule marker (Frames page) is what matters.",
+    }) do
+        local t = Text("GameFontHighlight", line, "TOPLEFT", L + 8, y)
+        t:SetWidth(W - 10)
+        y = y - (t:GetStringHeight() > 16 and 36 or 22)
+    end
+    Button("Blizzard page", 140, "TOPLEFT", cur, "TOPLEFT", L + 8, y - 4):SetScript("OnClick", function() OpenCat(UI.blizzCategory) end)
+    EndPage(combatPage, y - 40)
+
+    -----------------------------------------------------------------------
     -- Blizzard built-ins
     -----------------------------------------------------------------------
     local blizzPage = NewPage("Blizzard", "Tendwell", true)
@@ -3002,6 +3399,17 @@ function UI.BuildSettings()
     y = Section("Raid frames", y - 8)
     for _, b in ipairs(UI.BUILTINS) do
         if b.group == "raid" then y = BuiltinOption(b, y) end
+    end
+
+    y = Section("Combat helpers", y - 8)
+    local anyCombat = false
+    for _, b in ipairs(UI.BUILTINS) do
+        if b.group == "combat" and UI.BuiltinAvailable(b) then y = BuiltinOption(b, y); anyCombat = true end
+    end
+    if not anyCombat then
+        local t = Text("GameFontHighlightSmall", "This version of the game doesn't offer these settings.", "TOPLEFT", L + 8, y)
+        t:SetTextColor(0.6, 0.6, 0.6)
+        y = y - 22
     end
     EndPage(blizzPage, y)
 
@@ -3263,7 +3671,7 @@ function UI.BuildSettings()
     -----------------------------------------------------------------------
     -- Register pages
     -----------------------------------------------------------------------
-    local pages = { home, framesPage, alertsPage, blizzPage, buffPage }
+    local pages = { home, framesPage, alertsPage, combatPage, blizzPage, buffPage }
     local function RefreshPanel()
         if not classFrames[viewClass] then UI.ShowClassBuffs() return end
         for _, f in ipairs(refreshers) do try(f) end
@@ -3278,7 +3686,8 @@ function UI.BuildSettings()
         if Settings.RegisterCanvasLayoutSubcategory then
             Settings.RegisterCanvasLayoutSubcategory(category, framesPage, "Frames")
             Settings.RegisterCanvasLayoutSubcategory(category, alertsPage, "Alerts")
-            Settings.RegisterCanvasLayoutSubcategory(category, blizzPage, "Blizzard")
+            Settings.RegisterCanvasLayoutSubcategory(category, combatPage, "Combat")
+            UI.blizzCategory = Settings.RegisterCanvasLayoutSubcategory(category, blizzPage, "Blizzard")
             UI.buffCategory = Settings.RegisterCanvasLayoutSubcategory(category, buffPage, "Buffs")
         end
         Settings.RegisterAddOnCategory(category)
@@ -3669,6 +4078,7 @@ local TOGGLES = {
     badges = "buffBadges", trade = "dragTrade", aggro = "aggro", range = "rangeFade",
     hots = "hots", deaths = "deaths", curetip = "cureTip", minimap = "minimap",
     buffbutton = "buffButton", badgeclick = "clickBadges",
+    threat = "threatWarn", lostaggro = "lostAggro", potions = "potionButtons",
 }
 
 local function ShowHelp()
@@ -3681,7 +4091,7 @@ local function ShowHelp()
     Print("/tw warn 60 - seconds of warning before a buff runs out")
     Print("/tw tank Name - who the tank is, if roles aren't set (/tw tank me, /tw tank clear)")
     Print("/tw aggrotest - after each fight, report whether aggro could be read")
-    Print("/tw chat | screen | sound | glow | badges | trade | aggro | range | hots | deaths | curetip | minimap | buffbutton | badgeclick - toggle each")
+    Print("/tw chat | screen | sound | glow | badges | trade | aggro | range | hots | deaths | curetip | minimap | buffbutton | badgeclick | threat | lostaggro | potions - toggle each")
     Print("/tw test - preview everything on your frames for 6 seconds")
     Print("/tw version - which version you have")
     Print("/tw click - open Click Casting")

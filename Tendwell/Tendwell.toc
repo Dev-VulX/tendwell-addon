@@ -1,8 +1,8 @@
 ## Interface: 16001, 120107, 120105, 120100
 ## Title: Tendwell
-## Notes: HealBot-style help on Blizzard's own party and raid frames: curable debuffs, aggro, HoT timers, range, missing buffs, deaths, drag an item to trade.
+## Notes: HealBot-style help on Blizzard's own party and raid frames: curable debuffs, aggro and threat warnings, HoT timers, range, missing buffs, deaths, potion keys, drag an item to trade.
 ## Author: Dave
-## Version: 2.4.6
+## Version: 2.5.0
 ## IconTexture: Interface\Icons\Spell_Holy_HolyBolt
 ## AddonCompartmentFunc: Tendwell_OnAddonCompartmentClick
 ## SavedVariables: TendwellDB
