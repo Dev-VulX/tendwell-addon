@@ -119,8 +119,7 @@ local BUFF_SLOTS = {
         { id = "thorns", label = "Thorns", kind = "unit", defaults = ALL_OFF, tank = "on",
           help = "On the tank by default.",
           choices = { { id = "on", name = "Thorns", single = "Thorns" } } },
-        { id = "omen", label = "Omen of Clarity", kind = "self", default = "on",
-          choices = { { id = "on", name = "Omen of Clarity", single = "Omen of Clarity" } } },
+        -- Omen of Clarity is passive in WoW Forever: nothing to cast, so no reminder
     },
     WARLOCK = {
         { id = "armor", label = "Armor", kind = "self", default = "demonarmor",
@@ -1688,11 +1687,10 @@ local function SetBadge(ov, kind, iconTex, left)
     ShowAnim(badge)
 end
 
-local strangerTold = {} -- friendly players outside the group we've already pointed out
 local function CheckBuffs()
     if InCombatLockdown() then return end -- aura timers are hidden in combat
     local rez = RezSpell()
-    local queue = { rez = {}, rezLast = {}, target = {}, missing = {}, low = {} }
+    local queue = { rez = {}, rezLast = {}, missing = {}, low = {} }
 
     for _, unit in ipairs(BuffUnits()) do
         local key = safe(UnitGUID(unit)) or unit
@@ -1733,22 +1731,6 @@ local function CheckBuffs()
         end
         for k, v in pairs(now) do buffState[k] = v end
 
-        -- Someone outside your group you just targeted: say what they're missing, once,
-        -- and put them first on the buff button so one click takes care of them
-        local stranger = (unit == "target" or unit == "focus") and IsOutsider(unit)
-        if stranger then
-            local missing = {}
-            for _, n in ipairs(needs) do
-                if n.status == "missing" then missing[#missing + 1] = (n.choice and n.choice.name) or n.slot.label end
-            end
-            if #missing > 0 and not strangerTold[key] then
-                local list = table.concat(missing, ", ")
-                if db.chat then Print("|cffffd100" .. label .. " could use " .. list .. ".|r Click the badge on their portrait or the buff button.") end
-                ScreenText(label .. " could use " .. list, 1, 0.82, 0)
-            end
-            strangerTold[key] = #missing > 0 or nil
-        end
-
         -- Worst need decides the badge; every castable need goes in the queue
         local worst
         for _, n in ipairs(needs) do
@@ -1757,7 +1739,7 @@ local function CheckBuffs()
                 local a = n.action
                 a.icon = n.icon
                 a.unit = a.unit or nil
-                local list = (stranger and n.status == "missing" and queue.target) or (n.status == "missing" and queue.missing) or queue.low
+                local list = n.status == "missing" and queue.missing or queue.low
                 list[#list + 1] = { action = a, who = label }
             end
         end
@@ -1811,7 +1793,7 @@ local function CheckBuffs()
 
     -- Buff button: rez first, then missing buffs, then ones about to run out
     local all = {}
-    for _, k in ipairs({ "rez", "target", "rezLast", "missing", "low" }) do
+    for _, k in ipairs({ "rez", "rezLast", "missing", "low" }) do
         for _, e in ipairs(queue[k]) do all[#all + 1] = e end
     end
     local first = all[1]
