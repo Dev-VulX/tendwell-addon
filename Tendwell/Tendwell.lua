@@ -2060,13 +2060,15 @@ end
 for _, e in ipairs({ "ADDON_LOADED", "PLAYER_LOGIN", "PLAYER_ENTERING_WORLD", "GROUP_ROSTER_UPDATE",
                      "PLAYER_REGEN_ENABLED", "PLAYER_REGEN_DISABLED", "UNIT_AURA",
                      "UNIT_THREAT_SITUATION_UPDATE", "SPELLS_CHANGED", "PLAYER_ROLES_ASSIGNED", "PLAYER_TARGET_CHANGED", "PLAYER_FOCUS_CHANGED", "UNIT_SPELLCAST_SENT",
-                     "UNIT_SPELLCAST_SUCCEEDED", "MODIFIER_STATE_CHANGED", "BAG_UPDATE_DELAYED", "UNIT_PET" }) do
+                     "UNIT_SPELLCAST_SUCCEEDED", "MODIFIER_STATE_CHANGED", "BAG_UPDATE_DELAYED", "UNIT_PET", "CHAT_MSG_ADDON" }) do
     pcall(PW.RegisterEvent, PW, e)
 end
 
 PW:SetScript("OnEvent", function(self, event, arg1, ...)
     if event == "ADDON_LOADED" then
         if arg1 ~= ADDON then return end
+        -- Lets Tendwell users in the same group take turns (drink announcements)
+        if C_ChatInfo and C_ChatInfo.RegisterAddonMessagePrefix then pcall(C_ChatInfo.RegisterAddonMessagePrefix, "Tendwell") end
         TendwellDB = TendwellDB or {}
         db = TendwellDB
         for k, v in pairs(DEFAULTS) do
@@ -2097,6 +2099,8 @@ PW:SetScript("OnEvent", function(self, event, arg1, ...)
     elseif event == "UNIT_AURA" then
         if IsGroupUnit(arg1) then UpdateUnit(arg1) end
         if arg1 == "player" then try(UI.CheckDrinking) end
+    elseif event == "CHAT_MSG_ADDON" then
+        try(UI.OnAddonMessage, arg1, ...)
     elseif event == "UNIT_SPELLCAST_SUCCEEDED" then
         if arg1 == "player" then local spellID = select(2, ...); try(UI.OnOwnCast, spellID) end
     elseif event == "MODIFIER_STATE_CHANGED" then
@@ -2345,6 +2349,16 @@ local DRINK_LINES = {
     "Hang tight, drinking.",
 }
 local lastDrinkLine
+local lastOtherDrink = -1000 -- when another Tendwell user in the group last announced
+local DRINK_QUIET = 30       -- seconds to stay quiet after someone else said it
+
+-- Another Tendwell user said they're drinking
+function UI.OnAddonMessage(prefix, msg, channel, sender)
+    if prefix ~= "Tendwell" or msg ~= "DRINK" then return end
+    local who = sender and (Ambiguate and Ambiguate(sender, "short") or sender:match("^[^-]+"))
+    if who and who == safe(UnitName("player")) then return end
+    lastOtherDrink = GetTime()
+end
 
 local function GroupChannel()
     if IsInGroup and LE_PARTY_CATEGORY_INSTANCE and IsInGroup(LE_PARTY_CATEGORY_INSTANCE) then return "INSTANCE_CHAT" end
@@ -2366,11 +2380,21 @@ function UI.CheckDrinking()
         local max, cur = safe(UnitPowerMax("player", 0)), safe(UnitPower("player", 0))
         local pct = (max and cur and max > 0) and math.floor(cur / max * 100 + 0.5) or nil
         if safe(UnitPowerType("player")) == 0 and (not pct or pct < 90) then
-            -- A different line each time, never the same one twice in a row
-            local pick
-            repeat pick = math.random(#DRINK_LINES) until pick ~= lastDrinkLine or #DRINK_LINES < 2
-            lastDrinkLine = pick
-            SayToGroup(DRINK_LINES[pick])
+            -- Another Tendwell user in the group may sit down at the same moment.
+            -- Wait a random moment; whoever goes first tells the others, and only one speaks.
+            local asked = GetTime()
+            if asked - lastOtherDrink < DRINK_QUIET then return end
+            C_Timer.After(0.2 + math.random() * 1.3, function()
+                if not drinking or InCombatLockdown() or lastOtherDrink >= asked then return end
+                -- A different line each time, never the same one twice in a row
+                local pick
+                repeat pick = math.random(#DRINK_LINES) until pick ~= lastDrinkLine or #DRINK_LINES < 2
+                lastDrinkLine = pick
+                if C_ChatInfo and C_ChatInfo.SendAddonMessage then
+                    pcall(C_ChatInfo.SendAddonMessage, "Tendwell", "DRINK", GroupChannel())
+                end
+                SayToGroup(DRINK_LINES[pick])
+            end)
         end
     end
     drinking = now
@@ -2905,7 +2929,7 @@ function UI.BuildSettings()
     y = Section("What you're told about", y - 8)
     y = Option("deaths", "Deaths", "After combat: a badge on the portrait and a chat line saying who needs a rez.", y)
     y = Option("manaChat", "Low mana after combat", "A chat line listing who is below your low mana level, so you know when to drink.", y)
-    y = Option("drinkAnnounce", "Announce when you drink", "Sit down to drink in a party and Tendwell lets them know with one of 26 short lines, like \"Drinking, one moment\", picked at random.", y)
+    y = Option("drinkAnnounce", "Announce when you drink", "Sit down to drink in a party and Tendwell lets them know with one of 26 short lines, like \"Drinking, one moment\", picked at random. With two Tendwell users in the group, only one speaks.", y)
     local ry = y
     y = Option("reagentCheck", "Reagent check", "Warns when you're low on what your group buffs and rez need, like candles, berries or Ankhs. Checks again each time you enter a dungeon or raid.", y)
     Button("Check now", 100, "TOPLEFT", cur, "TOPLEFT", L + W - 110, ry):SetScript("OnClick", function() UI.CheckReagents(true) end)
