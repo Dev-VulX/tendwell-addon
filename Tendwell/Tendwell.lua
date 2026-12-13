@@ -2316,6 +2316,19 @@ end
 ---------------------------------------------------------------------------
 local DRINKS = { "Drink", "Food & Drink", "Refreshment" }
 local drinking = false
+local DRINK_LINES = {
+    "Drinking, one moment.",
+    "Drinking, give me a sec.",
+    "Quick drink, then we go.",
+    "Refilling mana, one sec.",
+    "Drinking, hold up a moment.",
+    "Mana break, be right with you.",
+    "Topping off, one moment.",
+    "Drinking, almost ready.",
+    "Need a drink, one sec.",
+    "Grabbing some mana, hang on.",
+}
+local lastDrinkLine
 
 local function GroupChannel()
     if IsInGroup and LE_PARTY_CATEGORY_INSTANCE and IsInGroup(LE_PARTY_CATEGORY_INSTANCE) then return "INSTANCE_CHAT" end
@@ -2337,7 +2350,11 @@ function UI.CheckDrinking()
         local max, cur = safe(UnitPowerMax("player", 0)), safe(UnitPower("player", 0))
         local pct = (max and cur and max > 0) and math.floor(cur / max * 100 + 0.5) or nil
         if safe(UnitPowerType("player")) == 0 and (not pct or pct < 90) then
-            SayToGroup("Drinking" .. (pct and (" (" .. pct .. "% mana)") or "") .. ", one moment")
+            -- A different line each time, never the same one twice in a row
+            local pick
+            repeat pick = math.random(#DRINK_LINES) until pick ~= lastDrinkLine or #DRINK_LINES < 2
+            lastDrinkLine = pick
+            SayToGroup(DRINK_LINES[pick])
         end
     end
     drinking = now
@@ -2872,7 +2889,7 @@ function UI.BuildSettings()
     y = Section("What you're told about", y - 8)
     y = Option("deaths", "Deaths", "After combat: a badge on the portrait and a chat line saying who needs a rez.", y)
     y = Option("manaChat", "Low mana after combat", "A chat line listing who is below your low mana level, so you know when to drink.", y)
-    y = Option("drinkAnnounce", "Announce when you drink", "Sit down to drink in a party and Tendwell says \"Drinking (40% mana), one moment\" so the tank waits.", y)
+    y = Option("drinkAnnounce", "Announce when you drink", "Sit down to drink in a party and Tendwell lets them know with a short line, like \"Drinking, one moment\", picked at random so it never repeats itself.", y)
     local ry = y
     y = Option("reagentCheck", "Reagent check", "Warns when you're low on what your group buffs and rez need, like candles, berries or Ankhs. Checks again each time you enter a dungeon or raid.", y)
     Button("Check now", 100, "TOPLEFT", cur, "TOPLEFT", L + W - 110, ry):SetScript("OnClick", function() UI.CheckReagents(true) end)
