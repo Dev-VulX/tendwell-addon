@@ -2327,6 +2327,22 @@ local DRINK_LINES = {
     "Drinking, almost ready.",
     "Need a drink, one sec.",
     "Grabbing some mana, hang on.",
+    "Quick sip, hang on.",
+    "Topping off, don't pull yet.",
+    "Drinking up, almost ready.",
+    "Refilling, be right with you.",
+    "Low on mana, one moment.",
+    "Sipping, two secs.",
+    "Drinking, hold the pull.",
+    "Recharging, one moment.",
+    "Water break, be right there.",
+    "Filling the tank, one sec.",
+    "Drinking, wait for me.",
+    "Mana's low, quick drink.",
+    "Catching my breath, one sec.",
+    "Drinking, don't go without me.",
+    "Short drink, then let's go.",
+    "Hang tight, drinking.",
 }
 local lastDrinkLine
 
@@ -2889,7 +2905,7 @@ function UI.BuildSettings()
     y = Section("What you're told about", y - 8)
     y = Option("deaths", "Deaths", "After combat: a badge on the portrait and a chat line saying who needs a rez.", y)
     y = Option("manaChat", "Low mana after combat", "A chat line listing who is below your low mana level, so you know when to drink.", y)
-    y = Option("drinkAnnounce", "Announce when you drink", "Sit down to drink in a party and Tendwell lets them know with a short line, like \"Drinking, one moment\", picked at random so it never repeats itself.", y)
+    y = Option("drinkAnnounce", "Announce when you drink", "Sit down to drink in a party and Tendwell lets them know with one of 26 short lines, like \"Drinking, one moment\", picked at random.", y)
     local ry = y
     y = Option("reagentCheck", "Reagent check", "Warns when you're low on what your group buffs and rez need, like candles, berries or Ankhs. Checks again each time you enter a dungeon or raid.", y)
     Button("Check now", 100, "TOPLEFT", cur, "TOPLEFT", L + W - 110, ry):SetScript("OnClick", function() UI.CheckReagents(true) end)
