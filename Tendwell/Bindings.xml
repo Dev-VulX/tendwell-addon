@@ -9,4 +9,8 @@
 	</Binding>
 	<Binding name="CLICK TendwellHealthPotionButton:LeftButton" category="ADDONS">
 	</Binding>
+	<Binding name="CLICK TendwellInnervateButton:LeftButton" category="ADDONS">
+	</Binding>
+	<Binding name="CLICK TendwellFearWardButton:LeftButton" category="ADDONS">
+	</Binding>
 </Bindings>

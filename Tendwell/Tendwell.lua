@@ -9,6 +9,8 @@
 --   * drag an item from your bags onto a portrait to open a trade window
 --   * threat warnings (before you pull, or when you lose aggro as the tank)
 --   * one-press mana and healing potion buttons that pick your best item
+--   * class extras: druid mana in forms, Innervate and bear lights, priest
+--     Weakened Soul and Fear Ward, paladin blessing sharing (2.6)
 -- Healing clicks come from the game's own Click Casting, which already works on these frames.
 
 local ADDON = ...
@@ -18,6 +20,8 @@ _G["BINDING_NAME_CLICK TendwellCureMeButton:LeftButton"] = "Cure yourself (works
 _G["BINDING_NAME_CLICK TendwellCureHoverButton:LeftButton"] = "Cure whoever you're pointing at (works in combat)"
 _G["BINDING_NAME_CLICK TendwellManaPotionButton:LeftButton"] = "Use your best mana potion (works in combat)"
 _G["BINDING_NAME_CLICK TendwellHealthPotionButton:LeftButton"] = "Use your best Healthstone or healing potion (works in combat)"
+_G["BINDING_NAME_CLICK TendwellInnervateButton:LeftButton"] = "Druid: Innervate your healer (works in combat)"
+_G["BINDING_NAME_CLICK TendwellFearWardButton:LeftButton"] = "Priest: Fear Ward the tank (works in combat)"
 local PW = CreateFrame("Frame")
 local UI = {} -- settings screen and tooltip state
 local db
@@ -271,6 +275,21 @@ local DEFAULTS = {
     threatWarnPct = 80,   -- ...at this much of the tank's threat
     lostAggro = true,     -- when you tank: warn when your target turns away from you
     potionButtons = true, -- on-screen mana and healing potion buttons
+    -- 2.6 class extras
+    druidMana = true,       -- druids: your mana under the power bar in Bear and Cat Form
+    innervate = true,       -- druids: Innervate button aimed at your healer
+    innervateManaPct = 30,  -- ...glows when their mana is below this
+    clearcast = true,       -- druids: Clearcasting light
+    rageCap = true,         -- druids: rage light and queued-Maul marker in Bear Form
+    rageCapPct = 80,
+    frPrompt = true,        -- druids: Frenzied Regeneration prompt at low health in Bear Form
+    frPct = 40,
+    weakenedSoul = true,    -- priests: Weakened Soul timer on portraits
+    fearWardButton = true,  -- priests: Fear Ward button aimed at the tank
+    fearWardWarn = true,    -- priests: warn in combat before your Fear Ward runs out
+    blessSync = true,       -- paladins: share blessing picks with other Tendwell paladins
+    selfBuffWarn = true,    -- warn when a self buff (Inner Fire, armor...) is missing at the pull
+    wandCheck = true,       -- priests, mages, warlocks: warn when no wand is equipped
 }
 
 local SOUNDS = {
@@ -934,6 +953,7 @@ local function SyncNative(ov)
             ov.nativeUnit = unit
         end
     end
+    if NativeSupported() and UI.CH and UI.CH.SyncNative then try(UI.CH.SyncNative, ov, unit) end
     local gameDoesIt = ov.compact and RaidDispelByGame()
     ShowNative(ov.nativeDebuffs or nil, db.debuffGlow and UnitExists(unit) and not gameDoesIt)
     ShowNative(ov.nativeHots or nil, db.hots and UnitExists(unit))
@@ -1551,6 +1571,12 @@ local function NeedsFor(unit)
                     end
                     auraNotice[c.id] = who
                 end
+            elseif slot.caster == "PALADIN" and slot.id == "blessing" and UI.CH then
+                -- Skip blessings another paladin already gives them (or promised to)
+                local pickId = (PickFor(slot, unit))
+                local blessTaken = UI.CH.BlessingsTaken(slot, unit, cls, pickId)
+                ch = ResolveFree(slot, pickId, cls, blessTaken)
+                UI.CH.NoteBlessShift(cls, pickId, ch, blessTaken)
             else
                 ch = Resolve(slot, (PickFor(slot, unit)), cls)
             end
@@ -1769,6 +1795,7 @@ local function CheckBuffs()
 
         local needs = {}
         if connected and not dead and UnitIsVisible(unit) then needs = NeedsFor(unit) end
+        if UnitIsUnit(unit, "player") then UI.myNeeds = needs end
 
         -- Warnings when something drops off
         local now = {}
@@ -1886,6 +1913,7 @@ end
 
 local function AfterChange()
     wipe(buffState)
+    if UI.CH and MyClass() == "PALADIN" then C_Timer.After(1, function() try(UI.CH.SendBlessings, false, true) end) end
     if UI.RefreshPanel then try(UI.RefreshPanel) end
     try(CheckBuffs)
 end
@@ -2087,6 +2115,7 @@ local function RefreshAll()
     try(CheckBuffs)
     try(UpdateRange)
     if not InCombatLockdown() and UI.UpdatePotions then try(UI.UpdatePotions) end
+    if not InCombatLockdown() and UI.CH and UI.CH.Layout then try(UI.CH.Layout) end
 end
 
 -- Re-arm the portrait click when someone dies or comes back (out of combat only)
@@ -2110,6 +2139,7 @@ local function FastTick()
     try(UpdateRange)
     try(UpdateVitals)
     if UI.CheckThreat then try(UI.CheckThreat) end
+    if UI.CH and UI.CH.Fast then try(UI.CH.Fast) end
 end
 
 local function IsGroupUnit(unit)
@@ -2158,6 +2188,7 @@ PW:SetScript("OnEvent", function(self, event, arg1, ...)
         try(UI.BuildCureMeButton)
         try(UI.BuildFiveSec)
         try(UI.BuildPotions)
+        try(UI.CH.Init)
         -- item names can arrive a moment after login: look at the bags again
         C_Timer.After(5, function() if not InCombatLockdown() then try(UI.UpdatePotions) end end)
         RefreshAll()
@@ -2169,7 +2200,11 @@ PW:SetScript("OnEvent", function(self, event, arg1, ...)
     elseif event == "CHAT_MSG_ADDON" then
         try(UI.OnAddonMessage, arg1, ...)
     elseif event == "UNIT_SPELLCAST_SUCCEEDED" then
-        if arg1 == "player" then local spellID = select(2, ...); try(UI.OnOwnCast, spellID) end
+        if arg1 == "player" then
+            local spellID = select(2, ...)
+            try(UI.OnOwnCast, spellID)
+            try(UI.CH.OnCast, spellID)
+        end
     elseif event == "MODIFIER_STATE_CHANGED" then
         if UI.clickTipFrame then try(UI.RefreshClickTip) end
     elseif event == "BAG_UPDATE_DELAYED" then
@@ -2179,18 +2214,20 @@ PW:SetScript("OnEvent", function(self, event, arg1, ...)
         try(UI.UpdatePotionCooldowns)
     elseif event == "UPDATE_BINDINGS" then
         try(UI.UpdatePotions)
+        try(UI.CH.AimButtons)
     elseif event == "PLAYER_ENTERING_WORLD" then
         C_Timer.After(0.2, RefreshAll)
         -- Walking into a dungeon or raid: a fresh reagent check
         local inInstance, kind = IsInInstance()
         if inInstance and (kind == "party" or kind == "raid") then
             C_Timer.After(4, function() try(UI.CheckReagents, false, true) end)
+            try(UI.CH.OnEnterInstance)
         end
     elseif event == "UNIT_PET" then
         C_Timer.After(0.3, RefreshAll)
     elseif event == "UNIT_SPELLCAST_SENT" then
         local _, unit, target, _, spellID = event, arg1, select(1, ...)
-        if arg1 == "player" then try(AnnounceRez, target, spellID) end
+        if arg1 == "player" then try(AnnounceRez, target, spellID); try(UI.CH.OnSent, target) end
     elseif event == "PLAYER_TARGET_CHANGED" or event == "PLAYER_FOCUS_CHANGED" then
         local u = event == "PLAYER_TARGET_CHANGED" and "target" or "focus"
         HookFrames()
@@ -2203,6 +2240,7 @@ PW:SetScript("OnEvent", function(self, event, arg1, ...)
     elseif event == "UNIT_THREAT_SITUATION_UPDATE" then
         if IsGroupUnit(arg1) then try(UpdateAggro, arg1) end
     elseif event == "PLAYER_REGEN_DISABLED" then
+        try(UI.CH.OnCombatStart)
         DisarmForCombat()
         C_Timer.After(2, function() try(UI.ProbeCombat) end)
         threatSeen.readable, threatSeen.hidden = 0, 0
@@ -2228,6 +2266,7 @@ PW:SetScript("OnEvent", function(self, event, arg1, ...)
         C_Timer.After(0.2, RefreshAll)
     elseif event == "GROUP_ROSTER_UPDATE" then
         C_Timer.After(1, function() try(UI.CheckNewPaladins) end)
+        C_Timer.After(2, function() try(UI.CH.PruneBlessings); try(UI.CH.SendBlessings) end)
         C_Timer.After(0.2, RefreshAll)
     else
         C_Timer.After(0.2, RefreshAll)
@@ -2426,7 +2465,11 @@ local DRINK_QUIET = 20       -- quiet only for that same drink break, then anyon
 
 -- Another Tendwell user said they're drinking
 function UI.OnAddonMessage(prefix, msg, channel, sender)
-    if prefix ~= "Tendwell" or msg ~= "DRINK" then return end
+    if prefix ~= "Tendwell" then return end
+    if msg ~= "DRINK" then
+        if UI.CH then try(UI.CH.OnAddonMessage, msg, sender) end
+        return
+    end
     local who = sender and (Ambiguate and Ambiguate(sender, "short") or sender:match("^[^-]+"))
     if who and who == safe(UnitName("player")) then return end
     lastOtherDrink = GetTime()
@@ -2842,6 +2885,740 @@ function UI.UpdatePotionCooldowns()
             b.icon:SetDesaturated(n == 0)
         end
     end
+end
+
+---------------------------------------------------------------------------
+-- Class helpers (2.6): druid, priest and paladin extras, after the best
+-- class add-ons (PallyPower, druid mana bars, priest suites). Rebuilt around
+-- what WoW Forever lets add-ons see in a fight: numbers the game judges for
+-- us (curves), timers we start ourselves, and secure buttons set up before
+-- the pull.
+---------------------------------------------------------------------------
+local CH = { fw = {}, blessFrom = {}, blessNotice = {}, warned = {} }
+UI.CH = CH
+
+local BEAR_FORMS = { [5] = true, [8] = true } -- Bear, Dire Bear
+local CAT_FORM = 1
+
+local function SpellIDOf(name)
+    if C_Spell and C_Spell.GetSpellInfo then
+        local ok, info = pcall(C_Spell.GetSpellInfo, name)
+        if ok and info then return safe(info.spellID) end
+    end
+end
+
+local function Form() return GetShapeshiftFormID and safe(GetShapeshiftFormID()) end
+
+-- true / false, or nil when the game won't say right now
+local function InBear()
+    local f = Form()
+    if f ~= nil then return BEAR_FORMS[f] == true end
+    local pt = safe(UnitPowerType("player"))
+    if pt ~= nil then return pt == 1 end
+    return nil
+end
+
+local function ShiftedOffMana()
+    local pt = safe(UnitPowerType("player"))
+    if pt ~= nil then return pt ~= 0 end
+    local f = Form()
+    if f ~= nil then return f == CAT_FORM or BEAR_FORMS[f] == true end
+    return nil
+end
+
+-- A curve that shows ABOVE a level (rage cap). ThresholdCurve shows below one.
+local function AboveCurve(kind, pct)
+    local key = "above:" .. kind
+    local c = curves[key]
+    if c and c.pct == pct then return c.curve end
+    if not (C_CurveUtil and C_CurveUtil.CreateColorCurve and CreateColor) then return nil end
+    local ok, curve = pcall(function()
+        local cv = C_CurveUtil.CreateColorCurve()
+        if cv.SetType and Enum and Enum.LuaCurveType then cv:SetType(Enum.LuaCurveType.Step) end
+        cv:AddPoint(0, CreateColor(1, 1, 1, 0))
+        cv:AddPoint(pct / 100, CreateColor(1, 1, 1, 1))
+        cv:AddPoint(1, CreateColor(1, 1, 1, 1))
+        return cv
+    end)
+    if not ok then return nil end
+    curves[key] = { pct = pct, curve = curve }
+    return curve
+end
+
+-- Paint a texture with the color the game picked from a curve; hide it if it can't
+local function Paint(tex, fn)
+    local ok = pcall(function() tex:SetVertexColor(fn():GetRGBA()) end)
+    if not ok then tex:SetVertexColor(1, 1, 1, 0) end
+    return ok
+end
+
+local function Warn(key, msg, r, g, b, sound, gap)
+    local now = GetTime()
+    if CH.warned[key] and now - CH.warned[key] < (gap or 60) then return end
+    CH.warned[key] = now
+    ScreenText(msg, r or 1, g or 0.6, b or 0.2)
+    if db.chat then Print(msg) end
+    Ping(sound or "buff")
+end
+
+---------------------------------------------------------------------------
+-- Druid: your mana while in Bear or Cat Form, under Blizzard's power bar
+---------------------------------------------------------------------------
+function CH.BuildDruidMana()
+    if CH.manaBar or MyClass() ~= "DRUID" or not PlayerFrame then return end
+    local c = PlayerFrame.PlayerFrameContent
+    local mb = (c and c.PlayerFrameContentMain and c.PlayerFrameContentMain.ManaBarArea
+        and c.PlayerFrameContentMain.ManaBarArea.ManaBar) or _G.PlayerFrameManaBar
+    local bar = CreateFrame("StatusBar", nil, PlayerFrame)
+    bar:SetStatusBarTexture("Interface\\TargetingFrame\\UI-StatusBar")
+    bar:SetStatusBarColor(0, 0.45, 1)
+    bar:SetHeight(9)
+    if mb then
+        bar:SetPoint("TOPLEFT", mb, "BOTTOMLEFT", 0, -5)
+        bar:SetPoint("TOPRIGHT", mb, "BOTTOMRIGHT", 0, -5)
+    else
+        bar:SetPoint("TOPLEFT", PlayerFrame, "BOTTOMLEFT", 100, 16)
+        bar:SetWidth(120)
+    end
+    bar:SetFrameLevel(PlayerFrame:GetFrameLevel() + 7)
+    local bg = bar:CreateTexture(nil, "BACKGROUND")
+    bg:SetColorTexture(0, 0, 0, 0.65)
+    bg:SetPoint("TOPLEFT", -1, 1)
+    bg:SetPoint("BOTTOMRIGHT", 1, -1)
+    bar.text = bar:CreateFontString(nil, "OVERLAY", "NumberFontNormalSmall")
+    bar.text:SetPoint("CENTER", 0, 0)
+    bar:SetScript("OnEnter", function(self)
+        GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+        GameTooltip:AddLine("Your mana", 0.4, 0.7, 1)
+        GameTooltip:AddLine("Shown while you're in Bear or Cat Form, so you know if you can shift out and heal.", 1, 1, 1, true)
+        GameTooltip:Show()
+    end)
+    bar:SetScript("OnLeave", GameTooltip_Hide)
+    bar:Hide()
+    CH.manaBar = bar
+end
+
+function CH.UpdateDruidMana()
+    local bar = CH.manaBar
+    if not bar then return end
+    local want = db.druidMana and ShiftedOffMana()
+    if want == nil then want = bar:IsShown() end -- the game won't say right now: keep what we had
+    local alt = _G.AlternatePowerBar
+    if want and alt and alt.IsShown and alt:IsShown() then want = false end -- the game already shows it
+    if not want then bar:Hide() return end
+    pcall(function()
+        bar:SetMinMaxValues(0, UnitPowerMax("player", 0))
+        bar:SetValue(UnitPower("player", 0))
+    end)
+    local ok = pcall(function() bar.text:SetFormattedText("%d / %d", UnitPower("player", 0), UnitPowerMax("player", 0)) end)
+    if not ok then pcall(function() bar.text:SetText(UnitPower("player", 0)) end) end
+    bar:Show()
+end
+
+---------------------------------------------------------------------------
+-- The class bar: a row of lights and buttons next to the potion buttons.
+-- Lights only brighten or dim, so they keep working in combat. Buttons are
+-- secure: their target is chosen before the pull and they work in combat.
+---------------------------------------------------------------------------
+local function Edge(f, r, g, b)
+    local edge = f:CreateTexture(nil, "BACKGROUND")
+    edge:SetColorTexture(0, 0, 0, 1)
+    edge:SetPoint("TOPLEFT", -2, 2)
+    edge:SetPoint("BOTTOMRIGHT", 2, -2)
+    local rim = f:CreateTexture(nil, "BORDER")
+    rim:SetColorTexture(r, g, b, 1)
+    rim:SetPoint("TOPLEFT", -1, 1)
+    rim:SetPoint("BOTTOMRIGHT", 1, -1)
+    return rim
+end
+
+local function Glow(f)
+    local g = f:CreateTexture(nil, "OVERLAY")
+    g:SetTexture("Interface\\Buttons\\UI-ActionButton-Border")
+    g:SetBlendMode("ADD")
+    g:SetPoint("CENTER")
+    g:SetSize(62, 62)
+    g:SetVertexColor(1, 1, 1, 0)
+    return g
+end
+
+local function StartDrag(bar)
+    if IsShiftKeyDown() and not InCombatLockdown() then bar:StartMoving() end
+end
+local function StopDrag(bar)
+    bar:StopMovingOrSizing()
+    local p1, _, p2, x, y = bar:GetPoint()
+    db.classBarPos = { p1, p2, x, y }
+end
+
+local function AddLight(bar, id, spell, title, body, setting)
+    local f = CreateFrame("Frame", nil, bar)
+    f:SetSize(32, 32)
+    Edge(f, 0.35, 0.35, 0.35)
+    local icon = SpellIcon(spell)
+    f.dim = f:CreateTexture(nil, "ARTWORK")
+    f.dim:SetAllPoints()
+    f.dim:SetTexCoord(0.07, 0.93, 0.07, 0.93)
+    f.dim:SetTexture(icon)
+    f.dim:SetDesaturated(true)
+    f.dim:SetAlpha(0.35)
+    f.lit = f:CreateTexture(nil, "ARTWORK", nil, 2)
+    f.lit:SetAllPoints()
+    f.lit:SetTexCoord(0.07, 0.93, 0.07, 0.93)
+    f.lit:SetTexture(icon)
+    f.lit:SetVertexColor(1, 1, 1, 0)
+    f.glow = Glow(f)
+    f.queued = f:CreateTexture(nil, "OVERLAY", nil, 3)
+    f.queued:SetColorTexture(1, 0.82, 0, 0.9)
+    f.queued:SetPoint("BOTTOMLEFT", 1, 1)
+    f.queued:SetPoint("BOTTOMRIGHT", -1, 1)
+    f.queued:SetHeight(4)
+    f.queued:Hide()
+    f.id, f.spell, f.setting = id, spell, setting
+    f:EnableMouse(true)
+    f:SetScript("OnMouseDown", function() StartDrag(bar) end)
+    f:SetScript("OnMouseUp", function() StopDrag(bar) end)
+    f:SetScript("OnEnter", function(self)
+        GameTooltip:SetOwner(self, "ANCHOR_TOP")
+        GameTooltip:AddLine(title, 1, 1, 1)
+        GameTooltip:AddLine(body, nil, nil, nil, true)
+        GameTooltip:AddLine("Shift-drag to move", 0.6, 0.6, 0.6)
+        GameTooltip:Show()
+    end)
+    f:SetScript("OnLeave", GameTooltip_Hide)
+    bar.slots[#bar.slots + 1] = f
+    CH[id] = f
+    return f
+end
+
+local function AddButton(bar, id, name, spell, title, setting)
+    local b = CreateFrame("Button", name, bar, "SecureActionButtonTemplate")
+    b:SetSize(32, 32)
+    local down = GetCVarBool and GetCVarBool("ActionButtonUseKeyDown")
+    b:RegisterForClicks(down and "AnyDown" or "AnyUp")
+    b:RegisterForDrag("LeftButton")
+    Edge(b, 0.2, 0.8, 0.45)
+    b.icon = b:CreateTexture(nil, "ARTWORK")
+    b.icon:SetAllPoints()
+    b.icon:SetTexCoord(0.07, 0.93, 0.07, 0.93)
+    b.icon:SetTexture(SpellIcon(spell))
+    b:SetHighlightTexture("Interface\\Buttons\\ButtonHilight-Square", "ADD")
+    b:SetPushedTexture("Interface\\Buttons\\UI-Quickslot-Depress")
+    b.cd = CreateFrame("Cooldown", nil, b, "CooldownFrameTemplate")
+    b.cd:SetAllPoints()
+    b.glow = Glow(b)
+    b.hotkey = b:CreateFontString(nil, "OVERLAY", "NumberFontNormalSmallGray")
+    b.hotkey:SetPoint("TOPRIGHT", -1, -2)
+    b.who = b:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+    b.who:SetPoint("TOP", b, "BOTTOM", 0, -3)
+    b.id, b.spell, b.setting, b.isButton = id, spell, setting, true
+    b:SetAttribute("type", "spell")
+    b:SetAttribute("spell", spell)
+    b:SetScript("OnDragStart", function() StartDrag(bar) end)
+    b:SetScript("OnDragStop", function() StopDrag(bar) end)
+    b:SetScript("OnEnter", function(self)
+        GameTooltip:SetOwner(self, "ANCHOR_TOP")
+        GameTooltip:AddLine(title, 1, 1, 1)
+        GameTooltip:AddLine("on " .. (self.whoName or "you"), 0.8, 0.8, 0.8)
+        if self.note then GameTooltip:AddLine(self.note, 0.4, 1, 0.5, true) end
+        local key = GetBindingKey and GetBindingKey("CLICK " .. name .. ":LeftButton")
+        GameTooltip:AddLine(key and ("Click, or press " .. ((GetBindingText and GetBindingText(key, true)) or key))
+            or "Click it, or give it a key: Key Bindings > AddOns > Tendwell", 0.6, 0.6, 0.6, true)
+        GameTooltip:AddLine("The target is picked before each fight. Shift-drag to move.", 0.6, 0.6, 0.6, true)
+        GameTooltip:Show()
+    end)
+    b:SetScript("OnLeave", GameTooltip_Hide)
+    b:SetScript("PostClick", function(self) CH.lastButtonCast = { spell = spell, who = self.whoName, t = GetTime() } end)
+    bar.slots[#bar.slots + 1] = b
+    CH[id] = b
+    return b
+end
+
+function CH.BuildBar()
+    if CH.bar or InCombatLockdown() then return end
+    local cls = MyClass()
+    if cls ~= "DRUID" and cls ~= "PRIEST" then return end
+    local bar = CreateFrame("Frame", "TendwellClassBar", UIParent)
+    bar:SetSize(32, 32)
+    bar:SetMovable(true)
+    bar:SetClampedToScreen(true)
+    local pos = db.classBarPos
+    if pos then bar:SetPoint(pos[1], UIParent, pos[2], pos[3], pos[4])
+    else bar:SetPoint("CENTER", UIParent, "CENTER", 0, -262) end
+    bar.slots = {}
+    if cls == "DRUID" then
+        AddButton(bar, "innervate", "TendwellInnervateButton", "Innervate", "Innervate", "innervate")
+        AddLight(bar, "cc", "Omen of Clarity", "Clearcasting",
+            "Lights up while your next spell or ability is free. Spend it on something expensive.", "clearcast")
+        AddLight(bar, "maul", "Maul", "Rage and Maul",
+            "Lights up when your rage is high, so spend it. A gold line along the bottom means Maul is queued for your next swing. Bear Form only.", "rageCap")
+        AddLight(bar, "fr", "Frenzied Regeneration", "Frenzied Regeneration",
+            "Lights up when your health is low in Bear Form: time for Frenzied Regeneration.", "frPrompt")
+    else
+        AddButton(bar, "fearward", "TendwellFearWardButton", "Fear Ward", "Fear Ward", "fearWardButton")
+    end
+    bar:Hide()
+    CH.bar = bar
+    CH.Layout()
+end
+
+-- Out of combat: which slots show, in order, and where the buttons point
+function CH.Layout()
+    local bar = CH.bar
+    if not bar or InCombatLockdown() then return end
+    local x = 0
+    for _, s in ipairs(bar.slots) do
+        local on = db[s.setting] and KnowsSpell(s.spell)
+        if on then
+            s:ClearAllPoints()
+            s:SetPoint("LEFT", bar, "LEFT", x, 0)
+            x = x + 38
+            s:Show()
+        else
+            s:Hide()
+        end
+    end
+    bar:SetWidth(math.max(32, x - 6))
+    bar:SetShown(x > 0)
+    CH.AimButtons()
+end
+
+local function ManaUser(unit)
+    local pt = safe(UnitPowerType(unit))
+    return pt == nil or pt == 0
+end
+
+local function ManaPct(unit)
+    local max, cur = safe(UnitPowerMax(unit, 0)), safe(UnitPower(unit, 0))
+    if max and cur and max > 0 then return cur / max end
+end
+
+-- Innervate: your healer; if you are the healer (or there is none), whoever
+-- with mana is lowest; solo, you.
+function CH.InnervateTarget()
+    if not InGroup() then return "player" end
+    for _, u in ipairs(GroupUnits()) do
+        if not UnitIsUnit(u, "player") and IsHealer(u) and ManaUser(u) and not UnitIsDeadOrGhost(u) then return u end
+    end
+    local best, low = "player", ManaPct("player") or 1
+    for _, u in ipairs(GroupUnits()) do
+        if ManaUser(u) and not UnitIsDeadOrGhost(u) and UnitIsConnected(u) then
+            local p = ManaPct(u)
+            if p and p < low then best, low = u, p end
+        end
+    end
+    return best
+end
+
+-- Fear Ward: the tank (you, if you are the tank or solo)
+function CH.FearWardTarget()
+    for _, u in ipairs(GroupUnits()) do
+        if IsTank(u) and not UnitIsDeadOrGhost(u) then return u end
+    end
+    return "player"
+end
+
+local function Aim(b, unit)
+    if not b or InCombatLockdown() then return end
+    b:SetAttribute("unit", unit)
+    b.unit = unit
+    b.whoName = UnitIsUnit(unit, "player") and "you" or (safe(UnitName(unit)) or unit)
+    b.who:SetText(UnitIsUnit(unit, "player") and "you" or b.whoName)
+    local key = GetBindingKey and GetBindingKey("CLICK " .. b:GetName() .. ":LeftButton")
+    b.hotkey:SetText(key and ((GetBindingText and GetBindingText(key, true)) or key) or "")
+end
+
+function CH.AimButtons()
+    if InCombatLockdown() then return end
+    if CH.innervate and CH.innervate:IsShown() then
+        Aim(CH.innervate, CH.InnervateTarget())
+        CH.innervate.note = "Glows when their mana drops below " .. db.innervateManaPct .. "%."
+    end
+    if CH.fearward and CH.fearward:IsShown() then
+        Aim(CH.fearward, CH.FearWardTarget())
+        CH.fearward.note = "Glows when your Fear Ward on them is gone, and warns 10 seconds before it runs out."
+    end
+end
+
+local function SpellCooldown(b)
+    if not b or not b:IsShown() then return end
+    local ok = pcall(function()
+        local info = C_Spell.GetSpellCooldown(b.spell)
+        b.cd:SetCooldown(info.startTime, info.duration)
+    end)
+    if not ok then b.cd:Clear() end
+end
+
+---------------------------------------------------------------------------
+-- Fear Ward timers. Out of combat we read the real time left; in a fight we
+-- count down from your cast. A fear that eats the ward early can't be seen
+-- in combat, so the warning can come late in that case.
+---------------------------------------------------------------------------
+function CH.ReadFearWards()
+    if InCombatLockdown() or MyClass() ~= "PRIEST" then return end
+    local seen = {}
+    for _, u in ipairs(GroupUnits()) do
+        local name = safe(UnitName(u))
+        if name then
+            local aura = FindAuraByName(u, "Fear Ward", "HELPFUL|PLAYER")
+            if aura then
+                local exp, dur = safe(aura.expirationTime), safe(aura.duration)
+                if dur and dur > 0 then CH.fwDur = dur end
+                if exp and exp > 0 then CH.fw[name] = { exp = exp } seen[name] = true end
+            end
+        end
+    end
+    for name in pairs(CH.fw) do if not seen[name] then CH.fw[name] = nil end end
+end
+
+function CH.OnSent(target)
+    target = safe(target)
+    if target and target ~= "" then CH.sentTarget = target end
+end
+
+function CH.OnCast(spellID)
+    if MyClass() ~= "PRIEST" then return end
+    local fwID = CH.fwID or SpellIDOf("Fear Ward")
+    CH.fwID = fwID
+    local id = safe(spellID)
+    local isFW = (id and fwID and id == fwID)
+    local fromButton = CH.lastButtonCast and CH.lastButtonCast.spell == "Fear Ward" and GetTime() - CH.lastButtonCast.t < 1.5
+    if id == nil and fromButton then isFW = true end
+    if not isFW then return end
+    local who = (fromButton and CH.lastButtonCast.who) or CH.sentTarget or "your target"
+    if who == "you" then who = safe(UnitName("player")) or "you" end
+    CH.fw[who] = { exp = GetTime() + (CH.fwDur or 180) }
+end
+
+function CH.CheckFearWards()
+    if not db.fearWardWarn or MyClass() ~= "PRIEST" or not InCombatLockdown() then return end
+    local now = GetTime()
+    for name, w in pairs(CH.fw) do
+        local left = w.exp - now
+        if left <= 10 and left > 0 and not w.warned10 then
+            w.warned10 = true
+            Warn("fw10" .. name, "Fear Ward on " .. name .. " runs out in 10 seconds", 1, 0.82, 0.2, "buff", 5)
+        elseif left <= 0 and not w.warnedGone then
+            w.warnedGone = true
+            Warn("fw0" .. name, "Fear Ward on " .. name .. " is gone", 1, 0.5, 0.2, "buff", 5)
+        end
+    end
+end
+
+local function FearWardMissing(unit)
+    if not unit or not UnitExists(unit) then return false end
+    if not InCombatLockdown() then
+        return FindAuraByName(unit, "Fear Ward", "HELPFUL") == nil
+    end
+    local name = safe(UnitName(unit))
+    local w = name and CH.fw[name]
+    return not w or w.exp <= GetTime()
+end
+
+---------------------------------------------------------------------------
+-- Priest: Weakened Soul on each portrait, drawn by the game with its
+-- countdown, so you can see who can't take another Power Word: Shield yet.
+-- Works in combat. (Only debuffs YOU put on friends show, which for a
+-- priest is Weakened Soul.)
+---------------------------------------------------------------------------
+local function BuildNativeSoul(ov, unit)
+    local frame, portrait = ov.frame, ov.portrait
+    local size = 14
+    local c = NativeContainer(frame, frame:GetFrameLevel() + 9)
+    c:SetPoint("TOPLEFT", portrait, "TOPLEFT", -4, 4)
+    c:SetSize(size, size)
+    c:SetUnit(unit)
+    c:AddAuraGroup("twsoul", "HARMFUL|PLAYER", {
+        maxFrameCount = 1,
+        layout = { elementWidth = size, elementHeight = size, elementSpacing = 0, lineSpacing = 0,
+                   groupSpacing = 0, elementSpacingX = 0, elementSpacingY = 0, gapX = 0 },
+        initializeFrame = function(btn)
+            btn:SetSize(size, size)
+            if btn.SetMouseClickEnabled then btn:SetMouseClickEnabled(false) end
+            if btn.SetMouseMotionEnabled then btn:SetMouseMotionEnabled(false) end
+            if not btn.twIcon then
+                local bg = btn:CreateTexture(nil, "BACKGROUND")
+                bg:SetColorTexture(0.6, 0.1, 0.1, 1)
+                bg:SetPoint("TOPLEFT", -1, 1)
+                bg:SetPoint("BOTTOMRIGHT", 1, -1)
+                local icon = btn:CreateTexture(nil, "ARTWORK")
+                icon:SetAllPoints(btn)
+                icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+                btn.twIcon = icon
+                if btn.SetIcon then btn:SetIcon(icon) end
+                if btn.SetDurationCooldown then
+                    local cd = CreateFrame("Cooldown", nil, btn, "CooldownFrameTemplate")
+                    cd:SetAllPoints(btn)
+                    cd:SetReverse(true)
+                    cd:SetDrawEdge(false)
+                    if cd.SetHideCountdownNumbers then cd:SetHideCountdownNumbers(true) end
+                    btn:SetDurationCooldown(cd)
+                end
+            end
+        end,
+    })
+    c:SetEnabled(true)
+    return c
+end
+
+function CH.SyncNative(ov, unit)
+    if MyClass() ~= "PRIEST" or not ov.portrait or ov.frame == TargetFrame or ov.frame == FocusFrame then return end
+    if ov.nativeSoul == nil then
+        local ok, c = pcall(BuildNativeSoul, ov, unit)
+        ov.nativeSoul = ok and c or false
+        if not ok and db.debug then Print("Weakened Soul icons failed: " .. tostring(c)) end
+    end
+    local c = ov.nativeSoul
+    if not c then return end
+    if ov.soulUnit ~= unit then pcall(c.SetUnit, c, unit); ov.soulUnit = unit end
+    ShowNative(c, db.weakenedSoul and UnitExists(unit))
+end
+
+---------------------------------------------------------------------------
+-- Ticks
+---------------------------------------------------------------------------
+function CH.Fast()
+    if CH.manaBar then CH.UpdateDruidMana() end
+    local bar = CH.bar
+    if bar and bar:IsShown() then
+        local testing = CH.testUntil and GetTime() < CH.testUntil
+        local bear = InBear()
+        -- bear lights only in Bear Form
+        for _, s in ipairs({ CH.maul, CH.fr }) do
+            if s and s:IsShown() then s:SetAlpha((bear == false and not testing) and 0 or 1) end
+        end
+        if CH.fr and CH.fr:IsShown() then
+            if testing then CH.fr.lit:SetVertexColor(1, 1, 1, 1)
+            else
+                local curve = UnitHealthPercent and ThresholdCurve("frhp", db.frPct, 1, 1, 1)
+                if curve then Paint(CH.fr.lit, function() return UnitHealthPercent("player", false, curve) end)
+                else CH.fr.lit:SetVertexColor(1, 1, 1, 0) end
+            end
+            CH.fr.glow:SetVertexColor(CH.fr.lit:GetVertexColor())
+        end
+        if CH.maul and CH.maul:IsShown() then
+            if testing then CH.maul.lit:SetVertexColor(1, 1, 1, 1)
+            else
+                local curve = UnitPowerPercent and AboveCurve("rage", db.rageCapPct)
+                if curve then Paint(CH.maul.lit, function() return UnitPowerPercent("player", 1, false, curve) end)
+                else CH.maul.lit:SetVertexColor(1, 1, 1, 0) end
+            end
+            local id = CH.maulID or SpellIDOf("Maul")
+            CH.maulID = id
+            local queued
+            if id and C_Spell and C_Spell.IsCurrentSpell then
+                local ok, v = pcall(C_Spell.IsCurrentSpell, id)
+                queued = ok and safe(v)
+            elseif IsCurrentSpell then
+                local ok, v = pcall(IsCurrentSpell, "Maul")
+                queued = ok and safe(v)
+            end
+            CH.maul.queued:SetShown(queued == true or testing)
+        end
+        if CH.cc and CH.cc:IsShown() then
+            local on = testing
+            if not on and C_UnitAuras and C_UnitAuras.GetPlayerAuraBySpellID then
+                local ok, aura = pcall(C_UnitAuras.GetPlayerAuraBySpellID, CH.ccID or 16870)
+                on = ok and type(aura) == "table"
+            end
+            CH.cc.lit:SetVertexColor(1, 1, 1, on and 1 or 0)
+            CH.cc.glow:SetVertexColor(1, 1, 1, on and 0.9 or 0)
+        end
+        local inn = CH.innervate
+        if inn and inn:IsShown() then
+            SpellCooldown(inn)
+            local curve = UnitPowerPercent and ThresholdCurve("innerv", db.innervateManaPct, 1, 1, 1)
+            if testing then inn.glow:SetVertexColor(1, 1, 1, 1)
+            elseif curve and inn.unit and UnitExists(inn.unit) then
+                Paint(inn.glow, function() return UnitPowerPercent(inn.unit, 0, false, curve) end)
+            else inn.glow:SetVertexColor(1, 1, 1, 0) end
+        end
+        local fwb = CH.fearward
+        if fwb and fwb:IsShown() then
+            SpellCooldown(fwb)
+            fwb.glow:SetVertexColor(1, 1, 1, (testing or FearWardMissing(fwb.unit)) and 1 or 0)
+        end
+    end
+    CH.CheckFearWards()
+end
+
+-- Every two seconds out of combat: learn Clearcasting's spell, read wards, re-aim buttons
+function CH.Slow()
+    if InCombatLockdown() then return end
+    if MyClass() == "DRUID" then
+        local aura = FindAuraByName("player", "Clearcasting", "HELPFUL")
+        local id = aura and safe(aura.spellId)
+        if id then CH.ccID = id end
+    end
+    CH.ReadFearWards()
+    CH.AimButtons()
+end
+
+---------------------------------------------------------------------------
+-- Self-buff check: Inner Fire (and your class's other self buffs and
+-- weapon enchants) missing as a fight starts or when you enter a dungeon.
+---------------------------------------------------------------------------
+local function SelfMissing()
+    local out = {}
+    for _, n in ipairs(UI.myNeeds or {}) do
+        if n.slot and (n.slot.kind == "self" or n.slot.kind == "weapon") and n.status == "missing" then
+            out[#out + 1] = (n.choice and n.choice.name) or n.slot.label
+        end
+    end
+    return out
+end
+
+function CH.OnCombatStart()
+    if not db.selfBuffWarn then return end
+    local miss = SelfMissing()
+    if #miss > 0 then Warn("selfbuff", "Missing: " .. table.concat(miss, ", "), 1, 0.45, 0.2, "buff", 45) end
+end
+
+function CH.OnEnterInstance()
+    if not db.selfBuffWarn and not db.wandCheck then return end
+    C_Timer.After(6, function()
+        if InCombatLockdown() then return end
+        try(CheckBuffs)
+        if db.selfBuffWarn then
+            local miss = SelfMissing()
+            if #miss > 0 then Warn("selfbuff", "Before you pull: " .. table.concat(miss, ", "), 1, 0.82, 0.2, "buff", 45) end
+        end
+        CH.CheckWand(true)
+    end)
+end
+
+---------------------------------------------------------------------------
+-- Wand check (priests, mages, warlocks)
+---------------------------------------------------------------------------
+local WAND_CLASSES = { PRIEST = true, MAGE = true, WARLOCK = true }
+function CH.CheckWand(force)
+    if not db.wandCheck or not WAND_CLASSES[MyClass()] or InCombatLockdown() then return end
+    if (safe(UnitLevel("player")) or 1) < 10 then return end
+    local slot = 18
+    if GetInventorySlotInfo then
+        local ok, id = pcall(GetInventorySlotInfo, "RangedSlot")
+        if ok and type(id) == "number" then slot = id end
+    end
+    local link = GetInventoryItemLink("player", slot)
+    local msg
+    if not link then
+        msg = "No wand equipped"
+    else
+        local getInstant = (C_Item and C_Item.GetItemInfoInstant) or GetItemInfoInstant
+        local classID, subID = select(6, getInstant(link))
+        if not (classID == 2 and subID == 19) then msg = "Your ranged slot has no wand in it" end
+    end
+    CH.wandMsg = msg
+    if msg then Warn("wand", msg, 1, 0.6, 0.2, "reagent", force and 30 or 1800) end
+end
+
+---------------------------------------------------------------------------
+-- Paladins: share blessing picks with other Tendwell paladins, PallyPower
+-- style. Each paladin tells the others which blessing they give each class.
+-- When two pick the same blessing for a class, the one whose name comes
+-- first alphabetically keeps it and the other moves to their next choice.
+-- Blessings already on someone from a paladin without Tendwell count too.
+---------------------------------------------------------------------------
+local function BlessSlot()
+    for _, s in ipairs(BUFF_SLOTS.PALADIN) do if s.id == "blessing" then return s end end
+end
+
+function CH.SendBlessings(ask, force)
+    if not db.blessSync or MyClass() ~= "PALADIN" or not InGroup() then return end
+    if not force and not ask and CH.sentAt and GetTime() - CH.sentAt < 8 then return end
+    if not (C_ChatInfo and C_ChatInfo.SendAddonMessage) then return end
+    local cfg = Cfg(BlessSlot())
+    local parts = {}
+    for _, c in ipairs(CLASS_ORDER) do parts[#parts + 1] = c .. "=" .. (cfg[c] or "none") end
+    pcall(C_ChatInfo.SendAddonMessage, "Tendwell", "BLS:" .. table.concat(parts, ","), GroupChannel())
+    if ask then pcall(C_ChatInfo.SendAddonMessage, "Tendwell", "BLSQ", GroupChannel()) end
+    CH.sentAt = GetTime()
+end
+
+function CH.OnAddonMessage(msg, sender)
+    local who = sender and (Ambiguate and Ambiguate(sender, "short") or sender:match("^[^-]+"))
+    if not who or who == safe(UnitName("player")) then return end
+    if msg == "BLSQ" then
+        if MyClass() == "PALADIN" then C_Timer.After(0.5 + math.random(), function() CH.SendBlessings(false) end) end
+        return
+    end
+    local body = msg:match("^BLS:(.*)$")
+    if not body then return end
+    local picks = {}
+    for cls, id in body:gmatch("(%u+)=(%a+)") do picks[cls] = id end
+    local isNew = CH.blessFrom[who] == nil
+    CH.blessFrom[who] = picks
+    if isNew and MyClass() == "PALADIN" then
+        C_Timer.After(1 + math.random(), function() CH.SendBlessings(false) end) -- so they know mine too
+    end
+    if UI.RefreshPanel then UI.RefreshPanel() end
+end
+
+function CH.PruneBlessings()
+    local here = {}
+    for _, u in ipairs(GroupUnits()) do
+        local n = safe(UnitName(u))
+        if n then here[n] = true end
+    end
+    for n in pairs(CH.blessFrom) do if not here[n] then CH.blessFrom[n] = nil end end
+end
+
+-- Blessings someone else already gives this person: { [choiceId] = "who" }
+function CH.BlessingsTaken(slot, unit, cls, myPick)
+    local taken = {}
+    if not db.blessSync then return taken end
+    -- On them already, from another paladin
+    for _, c in ipairs(slot.choices) do
+        for _, n in ipairs({ c.single, c.group }) do
+            if n and not taken[c.id] then
+                local aura = FindAuraByName(unit, n, "HELPFUL")
+                if aura and not FindAuraByName(unit, n, "HELPFUL|PLAYER") then
+                    local src = safe(aura.sourceUnit)
+                    local who = src and safe(UnitName(src))
+                    taken[c.id] = who or "another paladin"
+                end
+            end
+        end
+    end
+    -- Promised by another Tendwell paladin
+    local me = safe(UnitName("player")) or ""
+    for who, picks in pairs(CH.blessFrom) do
+        local id = cls and picks[cls]
+        if id and id ~= "none" and not taken[id] then
+            if id ~= myPick or who < me then taken[id] = who end
+        end
+    end
+    return taken
+end
+
+function CH.NoteBlessShift(cls, pickId, ch, taken)
+    if not cls or not ch or ch.id == pickId or not taken[pickId] then return end
+    local key = cls .. ":" .. pickId .. ":" .. ch.id
+    if CH.blessNotice[key] then return end
+    CH.blessNotice[key] = true
+    local slot = BlessSlot()
+    local orig = ChoiceById(slot, pickId)
+    Print(taken[pickId] .. " already covers " .. (orig and orig.name or pickId) .. " for " .. ClassName(cls):lower()
+        .. "s, so you'll give them " .. ch.name .. ".")
+end
+
+---------------------------------------------------------------------------
+-- Test preview
+---------------------------------------------------------------------------
+function CH.Test(seconds)
+    CH.testUntil = GetTime() + (seconds or 6)
+    if CH.manaBar and MyClass() == "DRUID" then
+        CH.manaBar:Show()
+        C_Timer.After(seconds or 6, function() CH.UpdateDruidMana() end)
+    end
+end
+
+function CH.Init()
+    try(CH.BuildDruidMana)
+    try(CH.BuildBar)
+    C_Timer.NewTicker(2, function() try(CH.Slow) end)
+    C_Timer.After(10, function() try(CH.CheckWand) end)
+    C_Timer.After(4, function() try(CH.SendBlessings, true) end)
 end
 
 ---------------------------------------------------------------------------
@@ -3343,6 +4120,74 @@ function UI.BuildSettings()
     EndPage(combatPage, y - 40)
 
     -----------------------------------------------------------------------
+    -- Class extras: druid, priest, paladin
+    -----------------------------------------------------------------------
+    local classPage = NewPage("Class", "Tendwell", true)
+    PageHeader("Class extras", "Extra help for druids, priests and paladins, from the best class add-ons. Lights and buttons sit on the class bar next to your potion buttons. Shift-drag to move it.")
+    local pct = function(v) return v .. "%" end
+
+    y = Section("Druid", -96)
+    y = Option("druidMana", "Mana bar in Bear and Cat Form",
+        "A thin blue bar under your power bar shows your mana while you're shifted, so you know if you can pop out and heal. Works in combat.", y)
+    local iy = y
+    y = Option("innervate", "Innervate button",
+        "One press casts Innervate on your healer. If you're the healer or there isn't one, it picks whoever with mana is lowest; solo, you. The target is picked before each fight. It glows when their mana is below this level, in combat too.", y)
+    Stepper("innervateManaPct", 10, 80, 5, pct, "TOPLEFT", cur, "TOPLEFT", L + W - 130, iy)
+    y = Option("clearcast", "Clearcasting light",
+        "Lights up while your next spell or ability is free, so you spend it on something expensive.", y)
+    local ry = y
+    y = Option("rageCap", "Rage light and queued Maul",
+        "In Bear Form, lights up when your rage is at or above this level, so you spend it. A gold line under it means Maul is queued for your next swing. Works in combat.", y)
+    Stepper("rageCapPct", 50, 100, 5, pct, "TOPLEFT", cur, "TOPLEFT", L + W - 130, ry)
+    local fy = y
+    y = Option("frPrompt", "Frenzied Regeneration prompt",
+        "In Bear Form, lights up when your health drops below this level. Works in combat.", y)
+    Stepper("frPct", 10, 80, 5, pct, "TOPLEFT", cur, "TOPLEFT", L + W - 130, fy)
+
+    y = Section("Priest", y - 8)
+    y = Option("weakenedSoul", "Weakened Soul on portraits",
+        "A small red-edged icon with a countdown on anyone who can't take another Power Word: Shield yet. Drawn by the game, so it works in combat.", y)
+    y = Option("fearWardButton", "Fear Ward button",
+        "One press casts Fear Ward on the tank (on you when you're solo or the tank). The target is picked before each fight. It glows when your ward on them is gone.", y)
+    y = Option("fearWardWarn", "Fear Ward running out (in combat)",
+        "A warning 10 seconds before your Fear Ward runs out, and when it's gone. In a fight Tendwell counts down from your cast, so if a fear uses the ward up early it can't tell.", y)
+
+    y = Section("Paladin", y - 8)
+    y = Option("blessSync", "Share blessings with other paladins",
+        "Like PallyPower: Tendwell paladins in your group tell each other which blessing each class gets. If two pick the same one, the name that comes first alphabetically keeps it and the other moves to their next choice. Blessings another paladin (with or without Tendwell) already put on someone are skipped too.", y)
+    local blessText = Text("GameFontHighlight", "", "TOPLEFT", L + 34, y)
+    blessText:SetWidth(W - 44)
+    refreshers[#refreshers + 1] = function()
+        local lines = {}
+        for who, picks in pairs(UI.CH.blessFrom) do
+            local parts = {}
+            for _, c in ipairs(CLASS_ORDER) do
+                local id = picks[c]
+                if id and id ~= "none" then parts[#parts + 1] = ClassName(c) .. " " .. id end
+            end
+            lines[#lines + 1] = "|cffffd100" .. who .. "|r: " .. table.concat(parts, ", ")
+        end
+        blessText:SetText(#lines > 0 and table.concat(lines, "\n")
+            or "|cff888888No other Tendwell paladins in your group right now.|r")
+    end
+    y = y - 56
+
+    y = Section("Every class", y - 8)
+    y = Option("selfBuffWarn", "Missing self buff at the pull",
+        "When a fight starts, or you walk into a dungeon, Tendwell warns if Inner Fire (or your armor, shield, aura or weapon enchant) is missing.", y)
+    y = Option("wandCheck", "Wand check",
+        "Priests, mages and warlocks: a warning when no wand is equipped, at login and when you enter a dungeon.", y)
+    local kt = Text("GameFontHighlightSmall", "The Innervate and Fear Ward buttons work in combat and can have their own keys.", "TOPLEFT", L + 8, y - 4)
+    kt:SetWidth(W - 130)
+    kt:SetTextColor(0.6, 0.85, 1)
+    Button("Pick keys", 100, "TOPLEFT", cur, "TOPLEFT", L + W - 110, y):SetScript("OnClick", function()
+        if SettingsPanel and SettingsPanel.keybindingsCategory then OpenCat(SettingsPanel.keybindingsCategory) end
+        Print("look under AddOns > Tendwell > Druid: Innervate your healer / Priest: Fear Ward the tank")
+    end)
+    y = y - 36
+    EndPage(classPage, y - 40)
+
+    -----------------------------------------------------------------------
     -- Blizzard built-ins
     -----------------------------------------------------------------------
     local blizzPage = NewPage("Blizzard", "Tendwell", true)
@@ -3671,7 +4516,7 @@ function UI.BuildSettings()
     -----------------------------------------------------------------------
     -- Register pages
     -----------------------------------------------------------------------
-    local pages = { home, framesPage, alertsPage, combatPage, blizzPage, buffPage }
+    local pages = { home, framesPage, alertsPage, combatPage, classPage, blizzPage, buffPage }
     local function RefreshPanel()
         if not classFrames[viewClass] then UI.ShowClassBuffs() return end
         for _, f in ipairs(refreshers) do try(f) end
@@ -3687,6 +4532,7 @@ function UI.BuildSettings()
             Settings.RegisterCanvasLayoutSubcategory(category, framesPage, "Frames")
             Settings.RegisterCanvasLayoutSubcategory(category, alertsPage, "Alerts")
             Settings.RegisterCanvasLayoutSubcategory(category, combatPage, "Combat")
+            UI.classCategory = Settings.RegisterCanvasLayoutSubcategory(category, classPage, "Class")
             UI.blizzCategory = Settings.RegisterCanvasLayoutSubcategory(category, blizzPage, "Blizzard")
             UI.buffCategory = Settings.RegisterCanvasLayoutSubcategory(category, buffPage, "Buffs")
         end
@@ -4134,6 +4980,7 @@ function RunTest()
         end
     end
     ScreenText("Tendwell test: Cure: You", 0.2, 0.6, 1)
+    if UI.CH and UI.CH.Test then UI.CH.Test(6) end
     Ping("debuff")
     C_Timer.After(2, function() lastSound.buff = nil; Ping("buff") end)
     C_Timer.After(4, function() lastSound.aggro = nil; Ping("aggro") end)
