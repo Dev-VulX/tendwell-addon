@@ -22,6 +22,8 @@ _G["BINDING_NAME_CLICK TendwellManaPotionButton:LeftButton"] = "Use your best ma
 _G["BINDING_NAME_CLICK TendwellHealthPotionButton:LeftButton"] = "Use your best Healthstone or healing potion (works in combat)"
 _G["BINDING_NAME_CLICK TendwellInnervateButton:LeftButton"] = "Druid: Innervate your healer (works in combat)"
 _G["BINDING_NAME_CLICK TendwellFearWardButton:LeftButton"] = "Priest: Fear Ward the tank (works in combat)"
+_G["BINDING_NAME_CLICK TendwellSoulstoneButton:LeftButton"] = "Warlock: Soulstone your healer"
+_G["BINDING_NAME_CLICK TendwellHealthstoneButton:LeftButton"] = "Warlock: make a Healthstone"
 local PW = CreateFrame("Frame")
 local UI = {} -- settings screen and tooltip state
 local db
@@ -290,6 +292,15 @@ local DEFAULTS = {
     blessSync = true,       -- paladins: share blessing picks with other Tendwell paladins
     selfBuffWarn = true,    -- warn when a self buff (Inner Fire, armor...) is missing at the pull
     wandCheck = true,       -- priests, mages, warlocks: warn when no wand is equipped
+    -- 2.7 damage helpers
+    dotStrip = true,        -- every class: your debuffs on your target, drawn by the game with real time left
+    dotFocus = false,       -- ...and a second strip for your focus
+    soulstoneButton = true, -- warlocks: Soulstone button aimed at your healer
+    healthstoneButton = true, -- warlocks: Create Healthstone button, glows when you have none, shows shards
+    lifeTap = true,         -- warlocks: Life Tap light when mana is low
+    lifeTapPct = 25,
+    nightfall = true,       -- warlocks: Nightfall (Shadow Trance) light
+    demonWarn = true,       -- warlocks: out of combat, warn when no demon is out
 }
 
 local SOUNDS = {
@@ -2116,6 +2127,7 @@ local function RefreshAll()
     try(UpdateRange)
     if not InCombatLockdown() and UI.UpdatePotions then try(UI.UpdatePotions) end
     if not InCombatLockdown() and UI.CH and UI.CH.Layout then try(UI.CH.Layout) end
+    if UI.CH and UI.CH.RepointStrip then try(UI.CH.RepointStrip, "target"); try(UI.CH.RepointStrip, "focus") end
 end
 
 -- Re-arm the portrait click when someone dies or comes back (out of combat only)
@@ -2237,6 +2249,7 @@ PW:SetScript("OnEvent", function(self, event, arg1, ...)
             end
         end
         try(CheckBuffs)
+        try(UI.CH.RepointStrip, u)
     elseif event == "UNIT_THREAT_SITUATION_UPDATE" then
         if IsGroupUnit(arg1) then try(UpdateAggro, arg1) end
     elseif event == "PLAYER_REGEN_DISABLED" then
@@ -3137,7 +3150,7 @@ end
 function CH.BuildBar()
     if CH.bar or InCombatLockdown() then return end
     local cls = MyClass()
-    if cls ~= "DRUID" and cls ~= "PRIEST" then return end
+    if cls ~= "DRUID" and cls ~= "PRIEST" and cls ~= "WARLOCK" then return end
     local bar = CreateFrame("Frame", "TendwellClassBar", UIParent)
     bar:SetSize(32, 32)
     bar:SetMovable(true)
@@ -3154,8 +3167,10 @@ function CH.BuildBar()
             "Lights up when your rage is high, so spend it. A gold line along the bottom means Maul is queued for your next swing. Bear Form only.", "rageCap")
         AddLight(bar, "fr", "Frenzied Regeneration", "Frenzied Regeneration",
             "Lights up when your health is low in Bear Form: time for Frenzied Regeneration.", "frPrompt")
-    else
+    elseif cls == "PRIEST" then
         AddButton(bar, "fearward", "TendwellFearWardButton", "Fear Ward", "Fear Ward", "fearWardButton")
+    else
+        CH.BuildWarlock(bar)
     end
     bar:Hide()
     CH.bar = bar
@@ -3168,7 +3183,7 @@ function CH.Layout()
     if not bar or InCombatLockdown() then return end
     local x = 0
     for _, s in ipairs(bar.slots) do
-        local on = db[s.setting] and KnowsSpell(s.spell)
+        local on = db[s.setting] and ((s.knows and s.knows()) or (not s.knows and KnowsSpell(s.spell)))
         if on then
             s:ClearAllPoints()
             s:SetPoint("LEFT", bar, "LEFT", x, 0)
@@ -3234,6 +3249,7 @@ function CH.AimButtons()
         Aim(CH.innervate, CH.InnervateTarget())
         CH.innervate.note = "Glows when their mana drops below " .. db.innervateManaPct .. "%."
     end
+    if CH.soulstone and CH.soulstone:IsShown() then CH.AimSoulstone() end
     if CH.fearward and CH.fearward:IsShown() then
         Aim(CH.fearward, CH.FearWardTarget())
         CH.fearward.note = "Glows when your Fear Ward on them is gone, and warns 10 seconds before it runs out."
@@ -3374,6 +3390,251 @@ function CH.SyncNative(ov, unit)
     ShowNative(c, db.weakenedSoul and UnitExists(unit))
 end
 
+
+do -- 2.7 damage helpers (own block: the file is near Lua's limit of 200 top-level names)
+---------------------------------------------------------------------------
+-- Your debuffs on your target (every class). The game draws only the DoTs,
+-- curses and stings YOU put on your target, with the real time left, in
+-- combat too (Tendwell never reads them, so these are exact, not guesses).
+-- A second strip can follow your focus for keeping two mobs dotted.
+---------------------------------------------------------------------------
+local STRIP_SIZE = 30
+
+local function BuildStrip(name, unit, label, defaultY, posKey)
+    local f = CreateFrame("Frame", name, UIParent)
+    f:SetSize(STRIP_SIZE * 8 + 40, STRIP_SIZE)
+    f:SetMovable(true)
+    f:SetClampedToScreen(true)
+    f:EnableMouse(true)
+    local pos = db[posKey]
+    if pos then f:SetPoint(pos[1], UIParent, pos[2], pos[3], pos[4])
+    else f:SetPoint("CENTER", UIParent, "CENTER", 0, defaultY) end
+    f:SetScript("OnMouseDown", function(self) if IsShiftKeyDown() and not InCombatLockdown() then self:StartMoving() end end)
+    f:SetScript("OnMouseUp", function(self)
+        self:StopMovingOrSizing()
+        local p1, _, p2, x, y = self:GetPoint()
+        db[posKey] = { p1, p2, x, y }
+    end)
+    f:SetScript("OnEnter", function(self)
+        GameTooltip:SetOwner(self, "ANCHOR_TOP")
+        GameTooltip:AddLine("Your debuffs on your " .. label, 1, 1, 1)
+        GameTooltip:AddLine("Only the DoTs and curses you put on them, with the time left. Drawn by the game, so it works in combat.", nil, nil, nil, true)
+        if GetCVarBool and not GetCVarBool("countdownForCooldowns") then
+            GameTooltip:AddLine("Want seconds on them? Turn on Options > Action Bars > Show Numbers for Cooldowns.", 0.4, 1, 0.5, true)
+        end
+        GameTooltip:AddLine("Shift-drag to move", 0.6, 0.6, 0.6)
+        GameTooltip:Show()
+    end)
+    f:SetScript("OnLeave", GameTooltip_Hide)
+    f.label = f:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+    f.label:SetPoint("RIGHT", f, "LEFT", -4, 0)
+    f.label:SetText(label)
+    f.label:SetAlpha(0.7)
+    local c = NativeContainer(f, f:GetFrameLevel() + 2)
+    c:SetPoint("LEFT", f, "LEFT", 0, 0)
+    c:SetSize(STRIP_SIZE * 8 + 28, STRIP_SIZE)
+    c:SetUnit(unit)
+    c:AddAuraGroup("twdots", "HARMFUL|PLAYER", {
+        maxFrameCount = 8,
+        layout = { elementWidth = STRIP_SIZE, elementHeight = STRIP_SIZE, elementSpacing = 4, lineSpacing = 0,
+                   groupSpacing = 0, elementSpacingX = 4, elementSpacingY = 0, gapX = 4 },
+        initializeFrame = function(btn)
+            btn:SetSize(STRIP_SIZE, STRIP_SIZE)
+            if btn.SetMouseClickEnabled then btn:SetMouseClickEnabled(false) end
+            if btn.SetMouseMotionEnabled then btn:SetMouseMotionEnabled(false) end
+            if not btn.twIcon then
+                local bg = btn:CreateTexture(nil, "BACKGROUND")
+                bg:SetColorTexture(0, 0, 0, 0.8)
+                bg:SetPoint("TOPLEFT", -1, 1)
+                bg:SetPoint("BOTTOMRIGHT", 1, -1)
+                local icon = btn:CreateTexture(nil, "ARTWORK")
+                icon:SetAllPoints(btn)
+                icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+                btn.twIcon = icon
+                if btn.SetIcon then btn:SetIcon(icon) end
+                if btn.SetDurationCooldown then
+                    local cd = CreateFrame("Cooldown", nil, btn, "CooldownFrameTemplate")
+                    cd:SetAllPoints(btn)
+                    cd:SetReverse(true)
+                    cd:SetDrawEdge(false)
+                    btn:SetDurationCooldown(cd)
+                end
+            end
+        end,
+    })
+    c:SetEnabled(true)
+    f.container, f.unit = c, unit
+    f:Hide()
+    return f
+end
+
+function CH.BuildDotStrips()
+    if InCombatLockdown() or not NativeSupported() then return end
+    if not CH.dotTarget then
+        local ok, f = pcall(BuildStrip, "TendwellDotStrip", "target", "target", -222, "dotStripPos")
+        CH.dotTarget = ok and f or false
+        if not ok and db.debug then Print("debuff strip failed: " .. tostring(f)) end
+    end
+    if not CH.dotFocusStrip then
+        local ok, f = pcall(BuildStrip, "TendwellDotStripFocus", "focus", "focus", -186, "dotFocusPos")
+        CH.dotFocusStrip = ok and f or false
+    end
+    CH.RepointStrip("target"); CH.RepointStrip("focus")
+end
+
+-- Target or focus changed: point the strip at the new one (the game redraws it).
+function CH.RepointStrip(unit)
+    local f = (unit == "target" and CH.dotTarget) or (unit == "focus" and CH.dotFocusStrip) or nil
+    if not f then return end
+    local want = (unit == "target" and db.dotStrip) or (unit == "focus" and db.dotFocus)
+    local hostile = UnitExists(unit) and UnitCanAttack("player", unit)
+    if want and hostile then
+        pcall(f.container.SetUnit, f.container, unit)
+        if not f:IsShown() then f:Show() end
+        ShowNative(f.container, true)
+        if f.container.UpdateAllAuras then pcall(f.container.UpdateAllAuras, f.container) end
+    elseif f:IsShown() then
+        f:Hide()
+    end
+end
+
+---------------------------------------------------------------------------
+-- Warlock: Soulstone and Healthstone buttons, Life Tap and Nightfall lights,
+-- and a nudge when no demon is out.
+---------------------------------------------------------------------------
+local SOULSTONES = { "Major Soulstone", "Greater Soulstone", "Soulstone", "Lesser Soulstone", "Minor Soulstone" }
+local HEALTHSTONES = { "Major Healthstone", "Greater Healthstone", "Healthstone", "Lesser Healthstone", "Minor Healthstone" }
+local SHARD = 6265
+
+local function Count(nameOrId)
+    local fn = (C_Item and C_Item.GetItemCount) or GetItemCount
+    if not fn then return 0 end
+    local ok, n = pcall(fn, nameOrId)
+    return (ok and safe(n)) or 0
+end
+
+local function BestInBags(list)
+    for _, name in ipairs(list) do if Count(name) > 0 then return name end end
+end
+
+local function KnowsAny(...)
+    for i = 1, select("#", ...) do if KnowsSpell((select(i, ...))) then return true end end
+    return false
+end
+
+-- The name this client knows a spell by, ranks and all ("Create Healthstone (Minor)" at low level).
+local function KnownName(...)
+    for i = 1, select("#", ...) do
+        local n = select(i, ...)
+        if KnowsSpell(n) then return n end
+    end
+end
+local HS_SPELLS = { "Create Healthstone (Major)", "Create Healthstone (Greater)", "Create Healthstone",
+    "Create Healthstone (Lesser)", "Create Healthstone (Minor)" }
+local SS_SPELLS = { "Create Soulstone (Major)", "Create Soulstone (Greater)", "Create Soulstone",
+    "Create Soulstone (Lesser)", "Create Soulstone (Minor)" }
+
+function CH.BuildWarlock(bar)
+    local ss = AddButton(bar, "soulstone", "TendwellSoulstoneButton", "Create Soulstone", "Soulstone", "soulstoneButton")
+    ss.icon:SetTexture(5232) -- the soulstone itself
+    ss.knows = function() return KnowsAny(unpack(SS_SPELLS)) end
+    ss:SetAttribute("type", "item")
+    ss:SetAttribute("spell", nil)
+    local hs = AddButton(bar, "healthstone", "TendwellHealthstoneButton", "Create Healthstone", "Create Healthstone", "healthstoneButton")
+    hs.knows = function() return KnowsAny(unpack(HS_SPELLS)) end
+    hs.shards = hs:CreateFontString(nil, "OVERLAY", "NumberFontNormal")
+    hs.shards:SetPoint("BOTTOMRIGHT", -2, 2)
+    hs.who:SetText("")
+    AddLight(bar, "lifetap", "Life Tap", "Life Tap",
+        "Lights up when your mana is low. Tap if your health can spare it. Works in combat.", "lifeTap")
+    local nf = AddLight(bar, "nightfall", "Shadow Bolt", "Nightfall",
+        "Lights up when Nightfall makes your next Shadow Bolt instant. Needs the Nightfall talent.", "nightfall")
+    nf.knows = function() return KnowsSpell("Shadow Bolt") end
+end
+
+-- Soulstone: on your healer (or you, when you're the healer or solo), using the best stone in your bags.
+function CH.AimSoulstone()
+    local b = CH.soulstone
+    if not b or InCombatLockdown() then return end
+    local target = "player"
+    if InGroup() then
+        for _, u in ipairs(GroupUnits()) do
+            if not UnitIsUnit(u, "player") and IsHealer(u) and not UnitIsDeadOrGhost(u) then target = u break end
+        end
+    end
+    local stone = BestInBags(SOULSTONES)
+    b.stone = stone
+    b:SetAttribute("item", stone)
+    b:SetAttribute("type", stone and "item" or "spell")
+    -- no stone yet: the button makes one
+    if not stone then b:SetAttribute("spell", KnownName(unpack(SS_SPELLS)) or "Create Soulstone") else b:SetAttribute("spell", nil) end
+    b.icon:SetDesaturated(not stone)
+    Aim(b, target)
+    b.note = stone and ("Uses your " .. stone .. ". Glows when they don't have one on them.")
+        or "You don't have a soulstone. Click to make one (uses a Soul Shard)."
+end
+
+function CH.SlowWarlock()
+    if MyClass() ~= "WARLOCK" then return end
+    local hs = CH.healthstone
+    if hs then
+        local spell = KnownName(unpack(HS_SPELLS))
+        if spell and hs.spellName ~= spell then hs:SetAttribute("spell", spell); hs.spellName = spell end
+        local stone = BestInBags(HEALTHSTONES)
+        hs.none = stone == nil
+        hs.note = stone and ("You have a " .. stone .. ". Use it from your bags or action bar.")
+            or "You have no healthstone. Click to make one (uses a Soul Shard)."
+    end
+    local ss = CH.soulstone
+    if ss and ss.unit and UnitExists(ss.unit) then
+        ss.missing = FindAuraByName(ss.unit, "Soulstone Resurrection", "HELPFUL") == nil
+    end
+    -- no demon out (and you know how to summon one)
+    if db.demonWarn and KnowsSpell("Summon Imp") and not UnitExists("pet") and not UnitIsDeadOrGhost("player")
+        and not (IsMounted and IsMounted()) and not (UnitOnTaxi and UnitOnTaxi("player")) then
+        CH.noPetSince = CH.noPetSince or GetTime()
+        if GetTime() - CH.noPetSince > 15 then Warn("demon", "No demon out", 0.75, 0.5, 1, "buff", 300) end
+    else
+        CH.noPetSince = nil
+    end
+end
+
+function CH.FastWarlock(testing)
+    if MyClass() ~= "WARLOCK" then return end
+    local hs = CH.healthstone
+    if hs and hs:IsShown() then
+        SpellCooldown(hs)
+        hs.shards:SetText(Count(SHARD))
+        hs.glow:SetVertexColor(1, 1, 1, (testing or hs.none) and 1 or 0)
+    end
+    local ss = CH.soulstone
+    if ss and ss:IsShown() then
+        ss.glow:SetVertexColor(1, 1, 1, (testing or (ss.stone and ss.missing)) and 1 or 0)
+    end
+    local lt = CH.lifetap
+    if lt and lt:IsShown() then
+        if testing then lt.lit:SetVertexColor(1, 1, 1, 1)
+        else
+            local curve = UnitPowerPercent and ThresholdCurve("lifetap", db.lifeTapPct, 1, 1, 1)
+            if curve then Paint(lt.lit, function() return UnitPowerPercent("player", 0, false, curve) end)
+            else lt.lit:SetVertexColor(1, 1, 1, 0) end
+        end
+        lt.glow:SetVertexColor(lt.lit:GetVertexColor())
+    end
+    local nf = CH.nightfall
+    if nf and nf:IsShown() then
+        local on = testing
+        if not on and C_UnitAuras and C_UnitAuras.GetPlayerAuraBySpellID then
+            local ok, aura = pcall(C_UnitAuras.GetPlayerAuraBySpellID, 17941) -- Shadow Trance
+            on = ok and type(aura) == "table"
+        end
+        nf.lit:SetVertexColor(1, 1, 1, on and 1 or 0)
+        nf.glow:SetVertexColor(1, 1, 1, on and 0.9 or 0)
+    end
+end
+
+end
+
 ---------------------------------------------------------------------------
 -- Ticks
 ---------------------------------------------------------------------------
@@ -3433,6 +3694,7 @@ function CH.Fast()
                 Paint(inn.glow, function() return UnitPowerPercent(inn.unit, 0, false, curve) end)
             else inn.glow:SetVertexColor(1, 1, 1, 0) end
         end
+        CH.FastWarlock(testing)
         local fwb = CH.fearward
         if fwb and fwb:IsShown() then
             SpellCooldown(fwb)
@@ -3451,6 +3713,7 @@ function CH.Slow()
         if id then CH.ccID = id end
     end
     CH.ReadFearWards()
+    CH.SlowWarlock()
     CH.AimButtons()
 end
 
@@ -3616,6 +3879,7 @@ end
 function CH.Init()
     try(CH.BuildDruidMana)
     try(CH.BuildBar)
+    try(CH.BuildDotStrips)
     C_Timer.NewTicker(2, function() try(CH.Slow) end)
     C_Timer.After(10, function() try(CH.CheckWand) end)
     C_Timer.After(4, function() try(CH.SendBlessings, true) end)
@@ -4123,7 +4387,7 @@ function UI.BuildSettings()
     -- Class extras: druid, priest, paladin
     -----------------------------------------------------------------------
     local classPage = NewPage("Class", "Tendwell", true)
-    PageHeader("Class extras", "Extra help for druids, priests and paladins, from the best class add-ons. Lights and buttons sit on the class bar next to your potion buttons. Shift-drag to move it.")
+    PageHeader("Class extras", "Extra help for each class, from the best class add-ons: healing, tanking and damage. Lights and buttons sit on the class bar next to your potion buttons. Shift-drag to move it.")
     local pct = function(v) return v .. "%" end
 
     y = Section("Druid", -96)
@@ -4172,17 +4436,35 @@ function UI.BuildSettings()
     end
     y = y - 56
 
+    y = Section("Warlock", y - 8)
+    y = Option("soulstoneButton", "Soulstone button",
+        "One press puts your best soulstone on your healer (on you when you're the healer or solo). The target is picked before each fight. It glows when they don't have one. No stone in your bags? It makes one.", y)
+    y = Option("healthstoneButton", "Healthstone button and shard count",
+        "Makes a Healthstone, and glows when you don't have one. The number on it is your Soul Shards.", y)
+    local ly = y
+    y = Option("lifeTap", "Life Tap light",
+        "Lights up when your mana drops below this level, so you tap (if your health can spare it). Works in combat.", y)
+    Stepper("lifeTapPct", 10, 60, 5, pct, "TOPLEFT", cur, "TOPLEFT", L + W - 130, ly)
+    y = Option("nightfall", "Nightfall light",
+        "Lights up when Nightfall makes your next Shadow Bolt instant. Needs the Nightfall talent.", y)
+    y = Option("demonWarn", "No demon out",
+        "Out of combat, a reminder when you've had no demon summoned for a bit.", y)
+
     y = Section("Every class", y - 8)
+    y = Option("dotStrip", "Your debuffs on your target",
+        "A row of icons above the class bar showing only the DoTs, curses and stings YOU put on your target, with the time left. Drawn by the game, so it's exact and works in combat. Shift-drag to move.", y)
+    y = Option("dotFocus", "...and on your focus",
+        "A second row for your focus, so you can keep DoTs up on two mobs. Set a focus by right-clicking a mob's portrait.", y)
     y = Option("selfBuffWarn", "Missing self buff at the pull",
         "When a fight starts, or you walk into a dungeon, Tendwell warns if Inner Fire (or your armor, shield, aura or weapon enchant) is missing.", y)
     y = Option("wandCheck", "Wand check",
         "Priests, mages and warlocks: a warning when no wand is equipped, at login and when you enter a dungeon.", y)
-    local kt = Text("GameFontHighlightSmall", "The Innervate and Fear Ward buttons work in combat and can have their own keys.", "TOPLEFT", L + 8, y - 4)
+    local kt = Text("GameFontHighlightSmall", "The Innervate, Fear Ward, Soulstone and Healthstone buttons can have their own keys.", "TOPLEFT", L + 8, y - 4)
     kt:SetWidth(W - 130)
     kt:SetTextColor(0.6, 0.85, 1)
     Button("Pick keys", 100, "TOPLEFT", cur, "TOPLEFT", L + W - 110, y):SetScript("OnClick", function()
         if SettingsPanel and SettingsPanel.keybindingsCategory then OpenCat(SettingsPanel.keybindingsCategory) end
-        Print("look under AddOns > Tendwell > Druid: Innervate your healer / Priest: Fear Ward the tank")
+        Print("look under AddOns > Tendwell (Druid: Innervate your healer, Priest: Fear Ward the tank, Warlock: Soulstone / Healthstone)")
     end)
     y = y - 36
     EndPage(classPage, y - 40)

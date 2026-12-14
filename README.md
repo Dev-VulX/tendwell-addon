@@ -8,7 +8,7 @@ HealBot-style healing help on Blizzard's own party frames, for World of Warcraft
 
 See [Tendwell/README.md](Tendwell/README.md) for what it does.
 
-## Class extras (2.6)
+## Class extras (2.6, damage helpers 2.7)
 
 Ideas from the best class add-ons, rebuilt to keep working in a fight. Lights and buttons sit on a small class bar next to the potion buttons (Shift-drag to move it). Turn each one on or off on the Class settings page.
 
@@ -24,6 +24,13 @@ Ideas from the best class add-ons, rebuilt to keep working in a fight. Lights an
   - **Fear Ward warning:** 10 seconds before it runs out in a fight, and when it's gone.
 - **Paladin**
   - **Shared blessings, PallyPower style:** Tendwell paladins in a group tell each other which blessing each class gets, and move off any blessing another paladin already covers.
+- **Warlock**
+  - **Soulstone button:** uses your best soulstone on your healer (you, when you're the healer or solo). It glows when they don't have one; with no stone in your bags it makes one. It has its own key.
+  - **Healthstone button:** makes a Healthstone and glows when you have none. The number on it is your Soul Shard count. It has its own key.
+  - **Life Tap light:** lit when your mana is below the level you pick.
+  - **Nightfall light:** lit when your next Shadow Bolt is instant.
+  - **No demon out:** a reminder between fights.
 - **Every class**
+  - **Your debuffs on your target:** a row of icons showing only the DoTs, curses and stings you put on your target, with the time left. The game draws it, so it's exact and works in combat. Turn on a second row for your focus to keep two enemies dotted. (For seconds on the icons, turn on Options > Action Bars > Show Numbers for Cooldowns.)
   - **Missing self buff at the pull:** a warning when Inner Fire (or your armor, shield, aura or weapon enchant) is missing as a fight starts or when you enter a dungeon.
   - **Wand check:** priests, mages and warlocks get a warning when no wand is equipped.
