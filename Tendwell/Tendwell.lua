@@ -3614,8 +3614,17 @@ function CH.BuildWarlock(bar)
     AddLight(bar, "lifetap", "Life Tap", "Life Tap",
         "Lights up when your mana is low. Tap if your health can spare it. Works in combat.", "lifeTap")
     local nf = AddLight(bar, "nightfall", "Shadow Bolt", "Nightfall",
-        "Lights up when Nightfall makes your next Shadow Bolt instant. Needs the Nightfall talent.", "nightfall")
-    nf.knows = function() return KnowsSpell("Shadow Bolt") end
+        "Lights up when Nightfall makes your next Shadow Bolt instant. Only shows once you have the Nightfall talent.", "nightfall")
+    -- only once you've taken the Nightfall talent (either rank)
+    nf.knows = function()
+        if IsPlayerSpell and (IsPlayerSpell(18094) or IsPlayerSpell(18095)) then return true end
+        if C_SpellBook and C_SpellBook.IsSpellKnown then
+            local ok, a = pcall(C_SpellBook.IsSpellKnown, 18094)
+            local ok2, b = pcall(C_SpellBook.IsSpellKnown, 18095)
+            if (ok and a) or (ok2 and b) then return true end
+        end
+        return false
+    end
 end
 
 -- Soulstone: on your healer (or you, when you're the healer or solo), using the best stone in your bags.
@@ -4513,7 +4522,7 @@ function UI.BuildSettings()
         "Lights up when your mana drops below this level, so you tap (if your health can spare it). Works in combat.", y)
     Stepper("lifeTapPct", 10, 60, 5, pct, "TOPLEFT", cur, "TOPLEFT", L + W - 130, ly)
     y = Option("nightfall", "Nightfall light",
-        "Lights up when Nightfall makes your next Shadow Bolt instant. Needs the Nightfall talent.", y)
+        "Lights up when Nightfall makes your next Shadow Bolt instant. It only appears once you've taken the Nightfall talent.", y)
     y = Option("demonWarn", "No demon out",
         "Out of combat, a reminder when you've had no demon summoned for a bit.", y)
 

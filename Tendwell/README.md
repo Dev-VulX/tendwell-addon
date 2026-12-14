@@ -53,7 +53,7 @@ Ideas from the best class add-ons, rebuilt to keep working in a fight. Lights an
   - **Soulstone button:** uses your best soulstone on your healer (you, when you're the healer or solo). It glows when they don't have one; with no stone in your bags it makes one. It has its own key.
   - **Healthstone button:** makes a Healthstone and glows when you have none. The number on it is your Soul Shard count. It has its own key.
   - **Life Tap light:** lit when your mana is below the level you pick.
-  - **Nightfall light:** lit when your next Shadow Bolt is instant.
+  - **Nightfall light:** lit when your next Shadow Bolt is instant. It only appears once you have the Nightfall talent.
   - **No demon out:** a reminder between fights.
 - **Every class**
   - **Racial ability buttons:** both of your race's active abilities (Escape Artist and Eureka! for gnomes, Stoneform for dwarves, Shadowmeld for night elves, and every other race's) on the class bar with their cooldowns. Only the ones your character has show, and each can have its own key.
