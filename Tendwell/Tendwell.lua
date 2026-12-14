@@ -24,7 +24,9 @@ _G["BINDING_NAME_CLICK TendwellInnervateButton:LeftButton"] = "Druid: Innervate 
 _G["BINDING_NAME_CLICK TendwellFearWardButton:LeftButton"] = "Priest: Fear Ward the tank (works in combat)"
 _G["BINDING_NAME_CLICK TendwellSoulstoneButton:LeftButton"] = "Warlock: Soulstone your healer"
 _G["BINDING_NAME_CLICK TendwellHealthstoneButton:LeftButton"] = "Warlock: make a Healthstone"
-for i, n in ipairs({ "Escape Artist", "Eureka", "Stoneform", "Shadowmeld", "Perception", "Every Man for Himself", "Gift of the Naaru" }) do
+for i, n in ipairs({ "Stoneform", "Escape Artist", "Eureka!", "Will to Survive", "Perception", "Elune's Light", "Shadowmeld",
+    "Walk on Air", "Read Ley Line", "Blood Fury", "Shatter Curse", "War Stomp", "Cultivation", "Berserking",
+    "Rapid Regeneration", "Will of the Forsaken", "Cannibalize", "Skysight" }) do
     _G["BINDING_NAME_CLICK TendwellRacial" .. i .. ":LeftButton"] = "Racial: " .. n
 end
 local PW = CreateFrame("Frame")
@@ -3543,23 +3545,52 @@ local SS_SPELLS = { "Create Soulstone (Major)", "Create Soulstone (Greater)", "C
 -- Racial abilities as buttons on the class bar (any class): only the ones
 -- your character actually has show up.
 ---------------------------------------------------------------------------
-local RACIALS = {
-    { "Escape Artist", "Breaks you free of roots and snares." },
-    { "Eureka", "For a few seconds your direct damage spells cost less and hit harder." },
-    { "Stoneform", "Shrug off poison, disease and bleeds, with extra armor." },
-    { "Shadowmeld", "Slip into the shadows out of combat (or drop out of a fight)." },
-    { "Perception", "Spot stealthed enemies for a while." },
-    { "Every Man for Himself", "Breaks you free of anything that stops you moving or acting." },
-    { "Gift of the Naaru", "Heals over time." },
+-- WoW Forever gave every race two active racials. Names as the game spells them,
+-- with older spellings as fallbacks.
+CH.RACIALS = {
+    -- Alliance
+    { { "Stoneform" }, "Shrug off poison, disease and bleeds, with extra armor." },
+    { { "Escape Artist" }, "Breaks you free of roots and snares." },
+    { { "Eureka!", "Eureka" }, "For a few seconds your direct damage spells cost less and hit harder." },
+    { { "Will to Survive", "Every Man for Himself" }, "Breaks you free of effects that stop you moving or acting." },
+    { { "Perception" }, "Spot stealthed enemies for a while." },
+    { { "Elune's Light" }, "Night elf racial." },
+    { { "Shadowmeld" }, "Slip into the shadows (out of combat, or to drop out of a fight)." },
+    { { "Walk on Air" }, "Skyborne racial." },
+    { { "Read Ley Line" }, "High Order Skyborne racial." },
+    -- Horde
+    { { "Blood Fury" }, "More attack and spell power for a short time." },
+    { { "Shatter Curse" }, "Orc racial." },
+    { { "War Stomp" }, "Stuns enemies around you." },
+    { { "Cultivation" }, "Tauren racial." },
+    { { "Berserking" }, "Faster attacks and casting for a short time." },
+    { { "Rapid Regeneration" }, "Troll racial." },
+    { { "Will of the Forsaken" }, "Breaks you free of fear, charm and sleep." },
+    { { "Cannibalize" }, "Eat a nearby corpse to heal." },
+    { { "Skysight" }, "Windshaper Skyborne racial." },
 }
 function CH.BuildRacials(bar)
     CH.racialButtons = {}
-    for i, r in ipairs(RACIALS) do
-        local name, what = r[1], r[2]
-        local b = AddButton(bar, "racial" .. i, "TendwellRacial" .. i, name, name, "racials")
+    for i, r in ipairs(CH.RACIALS) do
+        local names, what = r[1], r[2]
+        local b = AddButton(bar, "racial" .. i, "TendwellRacial" .. i, names[1], names[1], "racials")
         b.who:SetText("")
         b.racial = true
         b.note = what
+        -- the button shows only if your character has this racial, under whichever name the game uses
+        b.knows = function()
+            for _, n in ipairs(names) do
+                if KnowsSpell(n) then
+                    if b.spell ~= n and not InCombatLockdown() then
+                        b.spell = n
+                        b:SetAttribute("spell", n)
+                        b.icon:SetTexture(SpellIcon(n))
+                    end
+                    return true
+                end
+            end
+            return false
+        end
         CH.racialButtons[#CH.racialButtons + 1] = b
     end
 end
@@ -4490,7 +4521,7 @@ function UI.BuildSettings()
     y = Option("dotStrip", "Your debuffs on your target",
         "A row of icons above the class bar showing only the DoTs, curses and stings YOU put on your target, with the time left. Drawn by the game, so it's exact and works in combat. Shift-drag to move.", y)
     y = Option("racials", "Racial ability buttons",
-        "Your race's abilities, like Escape Artist, Eureka, Stoneform or Shadowmeld, as buttons on the class bar with their cooldowns. Only the ones you have show. Each can have its own key.", y)
+        "Your race's active abilities (both of them, like Escape Artist and Eureka! for gnomes, or Stoneform for dwarves) as buttons on the class bar with their cooldowns. Only the ones your character has show. Each can have its own key.", y)
     y = Option("dotFocus", "...and on your focus",
         "A second row for your focus, so you can keep DoTs up on two mobs. Set a focus by right-clicking a mob's portrait.", y)
     y = Option("selfBuffWarn", "Missing self buff at the pull",
