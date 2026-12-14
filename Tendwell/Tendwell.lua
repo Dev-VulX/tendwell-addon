@@ -24,6 +24,9 @@ _G["BINDING_NAME_CLICK TendwellInnervateButton:LeftButton"] = "Druid: Innervate 
 _G["BINDING_NAME_CLICK TendwellFearWardButton:LeftButton"] = "Priest: Fear Ward the tank (works in combat)"
 _G["BINDING_NAME_CLICK TendwellSoulstoneButton:LeftButton"] = "Warlock: Soulstone your healer"
 _G["BINDING_NAME_CLICK TendwellHealthstoneButton:LeftButton"] = "Warlock: make a Healthstone"
+for i, n in ipairs({ "Escape Artist", "Eureka", "Stoneform", "Shadowmeld", "Perception", "Every Man for Himself", "Gift of the Naaru" }) do
+    _G["BINDING_NAME_CLICK TendwellRacial" .. i .. ":LeftButton"] = "Racial: " .. n
+end
 local PW = CreateFrame("Frame")
 local UI = {} -- settings screen and tooltip state
 local db
@@ -301,6 +304,7 @@ local DEFAULTS = {
     lifeTapPct = 25,
     nightfall = true,       -- warlocks: Nightfall (Shadow Trance) light
     demonWarn = true,       -- warlocks: out of combat, warn when no demon is out
+    racials = true,         -- every class: your race's abilities (Escape Artist, Eureka, Stoneform...) as buttons
 }
 
 local SOUNDS = {
@@ -3132,12 +3136,12 @@ local function AddButton(bar, id, name, spell, title, setting)
     b:SetScript("OnEnter", function(self)
         GameTooltip:SetOwner(self, "ANCHOR_TOP")
         GameTooltip:AddLine(title, 1, 1, 1)
-        GameTooltip:AddLine("on " .. (self.whoName or "you"), 0.8, 0.8, 0.8)
+        if not self.racial then GameTooltip:AddLine("on " .. (self.whoName or "you"), 0.8, 0.8, 0.8) end
         if self.note then GameTooltip:AddLine(self.note, 0.4, 1, 0.5, true) end
         local key = GetBindingKey and GetBindingKey("CLICK " .. name .. ":LeftButton")
         GameTooltip:AddLine(key and ("Click, or press " .. ((GetBindingText and GetBindingText(key, true)) or key))
             or "Click it, or give it a key: Key Bindings > AddOns > Tendwell", 0.6, 0.6, 0.6, true)
-        GameTooltip:AddLine("The target is picked before each fight. Shift-drag to move.", 0.6, 0.6, 0.6, true)
+        GameTooltip:AddLine(self.racial and "Shift-drag to move." or "The target is picked before each fight. Shift-drag to move.", 0.6, 0.6, 0.6, true)
         GameTooltip:Show()
     end)
     b:SetScript("OnLeave", GameTooltip_Hide)
@@ -3150,7 +3154,6 @@ end
 function CH.BuildBar()
     if CH.bar or InCombatLockdown() then return end
     local cls = MyClass()
-    if cls ~= "DRUID" and cls ~= "PRIEST" and cls ~= "WARLOCK" then return end
     local bar = CreateFrame("Frame", "TendwellClassBar", UIParent)
     bar:SetSize(32, 32)
     bar:SetMovable(true)
@@ -3169,9 +3172,10 @@ function CH.BuildBar()
             "Lights up when your health is low in Bear Form: time for Frenzied Regeneration.", "frPrompt")
     elseif cls == "PRIEST" then
         AddButton(bar, "fearward", "TendwellFearWardButton", "Fear Ward", "Fear Ward", "fearWardButton")
-    else
+    elseif cls == "WARLOCK" then
         CH.BuildWarlock(bar)
     end
+    CH.BuildRacials(bar)
     bar:Hide()
     CH.bar = bar
     CH.Layout()
@@ -3534,6 +3538,37 @@ local HS_SPELLS = { "Create Healthstone (Major)", "Create Healthstone (Greater)"
 local SS_SPELLS = { "Create Soulstone (Major)", "Create Soulstone (Greater)", "Create Soulstone",
     "Create Soulstone (Lesser)", "Create Soulstone (Minor)" }
 
+
+---------------------------------------------------------------------------
+-- Racial abilities as buttons on the class bar (any class): only the ones
+-- your character actually has show up.
+---------------------------------------------------------------------------
+local RACIALS = {
+    { "Escape Artist", "Breaks you free of roots and snares." },
+    { "Eureka", "For a few seconds your direct damage spells cost less and hit harder." },
+    { "Stoneform", "Shrug off poison, disease and bleeds, with extra armor." },
+    { "Shadowmeld", "Slip into the shadows out of combat (or drop out of a fight)." },
+    { "Perception", "Spot stealthed enemies for a while." },
+    { "Every Man for Himself", "Breaks you free of anything that stops you moving or acting." },
+    { "Gift of the Naaru", "Heals over time." },
+}
+function CH.BuildRacials(bar)
+    CH.racialButtons = {}
+    for i, r in ipairs(RACIALS) do
+        local name, what = r[1], r[2]
+        local b = AddButton(bar, "racial" .. i, "TendwellRacial" .. i, name, name, "racials")
+        b.who:SetText("")
+        b.racial = true
+        b.note = what
+        CH.racialButtons[#CH.racialButtons + 1] = b
+    end
+end
+function CH.FastRacials()
+    for _, b in ipairs(CH.racialButtons or {}) do
+        if b:IsShown() then SpellCooldown(b) end
+    end
+end
+
 function CH.BuildWarlock(bar)
     local ss = AddButton(bar, "soulstone", "TendwellSoulstoneButton", "Create Soulstone", "Soulstone", "soulstoneButton")
     ss.icon:SetTexture(5232) -- the soulstone itself
@@ -3695,6 +3730,7 @@ function CH.Fast()
             else inn.glow:SetVertexColor(1, 1, 1, 0) end
         end
         CH.FastWarlock(testing)
+        CH.FastRacials()
         local fwb = CH.fearward
         if fwb and fwb:IsShown() then
             SpellCooldown(fwb)
@@ -4453,6 +4489,8 @@ function UI.BuildSettings()
     y = Section("Every class", y - 8)
     y = Option("dotStrip", "Your debuffs on your target",
         "A row of icons above the class bar showing only the DoTs, curses and stings YOU put on your target, with the time left. Drawn by the game, so it's exact and works in combat. Shift-drag to move.", y)
+    y = Option("racials", "Racial ability buttons",
+        "Your race's abilities, like Escape Artist, Eureka, Stoneform or Shadowmeld, as buttons on the class bar with their cooldowns. Only the ones you have show. Each can have its own key.", y)
     y = Option("dotFocus", "...and on your focus",
         "A second row for your focus, so you can keep DoTs up on two mobs. Set a focus by right-clicking a mob's portrait.", y)
     y = Option("selfBuffWarn", "Missing self buff at the pull",

@@ -56,6 +56,7 @@ Ideas from the best class add-ons, rebuilt to keep working in a fight. Lights an
   - **Nightfall light:** lit when your next Shadow Bolt is instant.
   - **No demon out:** a reminder between fights.
 - **Every class**
+  - **Racial ability buttons:** your race's abilities (Escape Artist, Eureka, Stoneform, Shadowmeld and the like) on the class bar with their cooldowns. Only the ones your character has show, and each can have its own key.
   - **Your debuffs on your target:** a row of icons showing only the DoTs, curses and stings you put on your target, with the time left. The game draws it, so it's exact and works in combat. Turn on a second row for your focus to keep two enemies dotted. (For seconds on the icons, turn on Options > Action Bars > Show Numbers for Cooldowns.)
   - **Missing self buff at the pull:** a warning when Inner Fire (or your armor, shield, aura or weapon enchant) is missing as a fight starts or when you enter a dungeon.
   - **Wand check:** priests, mages and warlocks get a warning when no wand is equipped.
