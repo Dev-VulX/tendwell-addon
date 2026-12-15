@@ -3431,16 +3431,51 @@ do -- 2.7 damage helpers (own block: the file is near Lua's limit of 200 top-lev
 local STRIP_SIZE = 30
 
 local function BuildStrip(name, unit, label, defaultY, posKey)
+    local LABEL_W = 44
     local f = CreateFrame("Frame", name, UIParent)
-    f:SetSize(STRIP_SIZE * 8 + 40, STRIP_SIZE)
+    -- The label sits INSIDE the frame now, so grabbing the word "target" works too
+    f:SetSize(LABEL_W + STRIP_SIZE * 8 + 40, STRIP_SIZE)
     f:SetMovable(true)
     f:SetClampedToScreen(true)
     f:EnableMouse(true)
+    f:RegisterForDrag("LeftButton")
     local pos = db[posKey]
     if pos then f:SetPoint(pos[1], UIParent, pos[2], pos[3], pos[4])
     else f:SetPoint("CENTER", UIParent, "CENTER", 0, defaultY) end
-    f:SetScript("OnMouseDown", function(self) if IsShiftKeyDown() and not InCombatLockdown() then self:StartMoving() end end)
-    f:SetScript("OnMouseUp", function(self)
+
+    -- Shown only while "Move the rows" is on: a box and a name so you can see what you're dragging
+    f.moveBg = f:CreateTexture(nil, "BACKGROUND")
+    f.moveBg:SetAllPoints(f)
+    f.moveBg:SetColorTexture(0.1, 0.45, 0.9, 0.35)
+    f.moveBg:Hide()
+    f.moveText = f:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    f.moveText:SetPoint("LEFT", f, "LEFT", LABEL_W + 6, 0)
+    f.moveText:SetText("Your debuffs on your " .. label .. " - drag me")
+    f.moveText:Hide()
+
+    local function CanMove(self)
+        -- The game-drawn icons may make this row protected; those can't move in a fight
+        if InCombatLockdown() and self:IsProtected() then return false, "combat" end
+        if CH.stripMove or IsShiftKeyDown() then return true end
+        return false, "shift"
+    end
+    f:SetScript("OnDragStart", function(self)
+        local ok, why = CanMove(self)
+        if db.debug then
+            Print(("debuff row drag: shift=%s combat=%s protected=%s moveMode=%s -> %s"):format(
+                tostring(IsShiftKeyDown()), tostring(InCombatLockdown()), tostring(self:IsProtected()),
+                tostring(CH.stripMove and true or false), ok and "moving" or why))
+        end
+        if ok then
+            self.moving = true
+            self:StartMoving()
+        elseif why == "combat" then
+            Print("the debuff row can't move during a fight. Move it after, or use Move the rows on the Class extras page.")
+        end
+    end)
+    f:SetScript("OnDragStop", function(self)
+        if not self.moving then return end
+        self.moving = nil
         self:StopMovingOrSizing()
         local p1, _, p2, x, y = self:GetPoint()
         db[posKey] = { p1, p2, x, y }
@@ -3452,16 +3487,16 @@ local function BuildStrip(name, unit, label, defaultY, posKey)
         if GetCVarBool and not GetCVarBool("countdownForCooldowns") then
             GameTooltip:AddLine("Want seconds on them? Turn on Options > Action Bars > Show Numbers for Cooldowns.", 0.4, 1, 0.5, true)
         end
-        GameTooltip:AddLine("Shift-drag to move", 0.6, 0.6, 0.6)
+        GameTooltip:AddLine(CH.stripMove and "Drag to move" or "Hold Shift and drag to move (out of a fight)", 0.6, 0.6, 0.6)
         GameTooltip:Show()
     end)
     f:SetScript("OnLeave", GameTooltip_Hide)
     f.label = f:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
-    f.label:SetPoint("RIGHT", f, "LEFT", -4, 0)
+    f.label:SetPoint("RIGHT", f, "LEFT", LABEL_W - 4, 0)
     f.label:SetText(label)
     f.label:SetAlpha(0.7)
     local c = NativeContainer(f, f:GetFrameLevel() + 2)
-    c:SetPoint("LEFT", f, "LEFT", 0, 0)
+    c:SetPoint("LEFT", f, "LEFT", LABEL_W, 0)
     c:SetSize(STRIP_SIZE * 8 + 28, STRIP_SIZE)
     c:SetUnit(unit)
     c:AddAuraGroup("twdots", "HARMFUL|PLAYER", {
@@ -3516,6 +3551,10 @@ end
 function CH.RepointStrip(unit)
     local f = (unit == "target" and CH.dotTarget) or (unit == "focus" and CH.dotFocusStrip) or nil
     if not f then return end
+    if CH.stripMove then
+        if not f:IsShown() then f:Show() end
+        return
+    end
     local want = (unit == "target" and db.dotStrip) or (unit == "focus" and db.dotFocus)
     local hostile = UnitExists(unit) and UnitCanAttack("player", unit)
     if want and hostile then
@@ -3526,6 +3565,38 @@ function CH.RepointStrip(unit)
     elseif f:IsShown() then
         f:Hide()
     end
+end
+
+-- "Move the rows" button: shows both rows as blue boxes you can drag with no
+-- Shift and no mob targeted. Press again (or start a fight) to lock them.
+function CH.SetStripMove(on)
+    if on and InCombatLockdown() then
+        Print("finish the fight first, then press Move the rows.")
+        return false
+    end
+    if on then CH.BuildDotStrips() end
+    CH.stripMove = on and true or nil
+    for _, f in ipairs({ CH.dotTarget, CH.dotFocusStrip }) do
+        if f then
+            f.moveBg:SetShown(on)
+            f.moveText:SetShown(on)
+            if on then f:Show() end
+        end
+    end
+    if not (CH.dotTarget or CH.dotFocusStrip) then
+        Print("the debuff rows aren't available in this game version.")
+        CH.stripMove = nil
+        return false
+    end
+    if not on then CH.RepointStrip("target"); CH.RepointStrip("focus") end
+    if CH.onStripMove then pcall(CH.onStripMove, CH.stripMove) end
+    return CH.stripMove
+end
+
+function CH.ResetStripPos()
+    db.dotStripPos, db.dotFocusPos = nil, nil
+    if CH.dotTarget then CH.dotTarget:ClearAllPoints(); CH.dotTarget:SetPoint("CENTER", UIParent, "CENTER", 0, -222) end
+    if CH.dotFocusStrip then CH.dotFocusStrip:ClearAllPoints(); CH.dotFocusStrip:SetPoint("CENTER", UIParent, "CENTER", 0, -186) end
 end
 
 ---------------------------------------------------------------------------
@@ -3832,6 +3903,7 @@ local function SelfMissing()
 end
 
 function CH.OnCombatStart()
+    if CH.stripMove then CH.SetStripMove(false); Print("debuff rows locked for the fight.") end
     if not db.selfBuffWarn then return end
     local miss = SelfMissing()
     if #miss > 0 then Warn("selfbuff", "Missing: " .. table.concat(miss, ", "), 1, 0.45, 0.2, "buff", 45) end
@@ -4552,7 +4624,16 @@ function UI.BuildSettings()
 
     y = Section("Every class", y - 8)
     y = Option("dotStrip", "Your debuffs on your target",
-        "A row of icons above the class bar showing only the DoTs, curses and stings YOU put on your target, with the time left. Drawn by the game, so it's exact and works in combat. Shift-drag to move.", y)
+        "A row of icons above the class bar showing only the DoTs, curses and stings YOU put on your target, with the time left. Drawn by the game, so it's exact and works in combat. To place it, press Move the rows (no mob needed), drag the blue boxes, then press Done.", y)
+    do
+        local moveBtn = Button("Move the rows", 120, "TOPLEFT", cur, "TOPLEFT", L + 30, y + 4)
+        local resetBtn = Button("Reset", 70, "LEFT", moveBtn, "RIGHT", 8, 0)
+        local function Label(on) moveBtn:SetText(on and "Done" or "Move the rows") end
+        UI.CH.onStripMove = Label
+        moveBtn:SetScript("OnClick", function() Label(UI.CH.SetStripMove(not UI.CH.stripMove)) end)
+        resetBtn:SetScript("OnClick", function() UI.CH.ResetStripPos(); Print("debuff rows put back in their starting spot.") end)
+        y = y - 30
+    end
     y = Option("racials", "Racial ability buttons",
         "Your race's active abilities (both of them, like Escape Artist and Eureka! for gnomes, or Stoneform for dwarves) as buttons on the class bar with their cooldowns. Only the ones your character has show. Each can have its own key.", y)
     y = Option("dotFocus", "...and on your focus",
