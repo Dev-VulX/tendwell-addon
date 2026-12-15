@@ -2104,7 +2104,31 @@ end
 local function AnnounceRez(target, spellID)
     if not db.rezAnnounce or not InGroup() then return end
     target = safe(target)
-    if not target or target == "" then return end
+    -- Casting on a corpse the game often reports the target as "Unknown". Work out who it is:
+    -- the dead group member under your mouse or targeted, or the only one lying dead.
+    local unknown = (UNKNOWNOBJECT and target == UNKNOWNOBJECT) or target == "Unknown"
+    if not target or target == "" or unknown then
+        target = nil
+        local function deadName(u)
+            if UnitExists(u) and UnitIsDead(u) and not UnitIsUnit(u, "player") then
+                for _, g in ipairs(GroupUnits()) do
+                    if UnitIsUnit(u, g) then return safe(UnitName(g)) end
+                end
+            end
+        end
+        target = deadName("mouseover") or deadName("target")
+        if not target then
+            local only
+            for _, g in ipairs(GroupUnits()) do
+                if not UnitIsUnit(g, "player") and UnitIsDead(g) then
+                    if only then only = false break end
+                    only = g
+                end
+            end
+            if only then target = safe(UnitName(only)) end
+        end
+        if not target or target == "" then return end   -- can't tell who: say nothing rather than "Unknown"
+    end
     local name = C_Spell and C_Spell.GetSpellName and safe(C_Spell.GetSpellName(spellID))
     local isRez = false
     for _, r in ipairs(REZ_SPELLS) do if r == name then isRez = true end end
