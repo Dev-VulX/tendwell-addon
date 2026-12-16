@@ -24,6 +24,7 @@ _G["BINDING_NAME_CLICK TendwellInnervateButton:LeftButton"] = "Druid: Innervate 
 _G["BINDING_NAME_CLICK TendwellFearWardButton:LeftButton"] = "Priest: Fear Ward the tank (works in combat)"
 _G["BINDING_NAME_CLICK TendwellSoulstoneButton:LeftButton"] = "Warlock: Soulstone your healer"
 _G["BINDING_NAME_CLICK TendwellHealthstoneButton:LeftButton"] = "Warlock: make a Healthstone"
+_G["BINDING_NAME_CLICK TendwellLifeTapButton:LeftButton"] = "Warlock: Life Tap (works in combat)"
 for i, n in ipairs({ "Stoneform", "Escape Artist", "Eureka!", "Will to Survive", "Perception", "Elune's Light", "Shadowmeld",
     "Walk on Air", "Read Ley Line", "Blood Fury", "Shatter Curse", "War Stomp", "Cultivation", "Berserking",
     "Rapid Regeneration", "Will of the Forsaken", "Cannibalize", "Skysight" }) do
@@ -3733,8 +3734,18 @@ function CH.BuildWarlock(bar)
     hs.shards = hs:CreateFontString(nil, "OVERLAY", "NumberFontNormal")
     hs.shards:SetPoint("BOTTOMRIGHT", -2, 2)
     hs.who:SetText("")
-    AddLight(bar, "lifetap", "Life Tap", "Life Tap",
-        "Lights up when your mana is low. Tap if your health can spare it. Works in combat.", "lifeTap")
+    -- 2.7.11: Life Tap is a real button now (click it, or give it a key), and still lights up when your mana is low.
+    local lt = AddButton(bar, "lifetap", "TendwellLifeTapButton", "Life Tap", "Life Tap", "lifeTap")
+    lt.racial = true   -- no "on you" or target line in the tooltip: Life Tap is always on yourself
+    lt.note = "Lights up when your mana is low. Tap if your health can spare it. Works in combat."
+    lt.who:SetText("")
+    lt.icon:SetDesaturated(true)
+    lt.icon:SetAlpha(0.45)
+    lt.lit = lt:CreateTexture(nil, "ARTWORK", nil, 2)
+    lt.lit:SetAllPoints()
+    lt.lit:SetTexCoord(0.07, 0.93, 0.07, 0.93)
+    lt.lit:SetTexture(SpellIcon("Life Tap"))
+    lt.lit:SetVertexColor(1, 1, 1, 0)
     local nf = AddLight(bar, "nightfall", "Shadow Bolt", "Nightfall",
         "Lights up when Nightfall makes your next Shadow Bolt instant. Only shows once you have the Nightfall talent.", "nightfall")
     -- only once you've taken the Nightfall talent (either rank)
