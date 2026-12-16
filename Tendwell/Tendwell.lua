@@ -1041,7 +1041,11 @@ local function BuildOverlay(frame)
     catcher:SetSize(22, 22)
     catcher:SetPoint("CENTER", frame, "TOPRIGHT", -4, -4)   -- moved over the portrait by PlaceSecure
     catcher:SetFrameLevel(frame:GetFrameLevel() + 12)
-    catcher:RegisterForClicks("AnyUp")
+    -- 2.7.13: with the game's "cast on key down" setting on (the default), a secure button only casts
+    -- on the press, not the release. The badge only listened for the release, so clicks did nothing.
+    -- Same rule as the class bar buttons, which always worked.
+    local keyDown = GetCVarBool and GetCVarBool("ActionButtonUseKeyDown")
+    catcher:RegisterForClicks(keyDown and "AnyDown" or "AnyUp")
     catcher:EnableMouse(false)
     catcher:SetScript("OnEnter", function(self)
         if not self.label then return end
@@ -1052,7 +1056,6 @@ local function BuildOverlay(frame)
         GameTooltip:Show()
     end)
     catcher:SetScript("OnLeave", GameTooltip_Hide)
-    catcher:RegisterForClicks("AnyUp")
     catcher:SetScript("PostClick", function(self, mouse)
         if mouse == "RightButton" then UI.OpenPersonMenu(self, self.unit) end
     end)
@@ -1067,7 +1070,7 @@ local function BuildOverlay(frame)
         curer:SetSize(1, 1)
         curer:SetPoint("CENTER", frame, "CENTER")   -- moved over the portrait by PlaceSecure
         curer:SetFrameLevel(frame:GetFrameLevel() + 11)
-        curer:RegisterForClicks("LeftButtonUp")
+        curer:RegisterForClicks(keyDown and "LeftButtonDown" or "LeftButtonUp")
         pcall(curer.SetPassThroughButtons, curer, "RightButton", "MiddleButton", "Button4", "Button5")
         curer:EnableMouse(false)
         curer:SetScript("OnEnter", function(self)
@@ -5297,7 +5300,7 @@ function UI.BuildAuraCheck()
     local b = CreateFrame("Button", "TendwellAuraCheckButton", f, "SecureActionButtonTemplate,UIPanelButtonTemplate")
     b:SetSize(200, 24)
     b:SetPoint("BOTTOM", 0, 14)
-    b:RegisterForClicks("LeftButtonUp")
+    b:RegisterForClicks("LeftButtonUp", "LeftButtonDown")   -- 2.7.13: casts whichever way the game is set (key down or up)
     f.button = b
     b:SetScript("PostClick", function()
         if f.stage == "check" then
