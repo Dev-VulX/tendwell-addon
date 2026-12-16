@@ -1028,12 +1028,23 @@ local function BuildOverlay(frame)
     badge.anim = Pulse(badge, 0.35)
     ov.badge = badge
 
+    -- 2.7.9: the game won't let a secure (clickable) button be anchored to a picture such as the
+    -- portrait ("Cannot anchor protected frames to regions"), so the secure buttons below hang off
+    -- this plain, invisible frame that sits exactly over the portrait instead.
+    local hold
+    if portrait then
+        hold = CreateFrame("Frame", nil, frame)
+        hold:SetAllPoints(portrait)
+        hold:EnableMouse(false)
+        ov.portraitHold = hold
+    end
+
     -- Invisible secure button over the badge: click it to cast the missing buff
     -- (or rez). Only armed out of combat; switched off the moment combat starts.
     local catcher = CreateFrame("Button", nil, frame, "SecureActionButtonTemplate")
     catcher:SetSize(22, 22)
-    if portrait then
-        catcher:SetPoint("CENTER", portrait, "TOPRIGHT", -2, -2)
+    if hold then
+        catcher:SetPoint("CENTER", hold, "TOPRIGHT", -2, -2)
     else
         catcher:SetPoint("CENTER", frame, "TOPRIGHT", -4, -4)
     end
@@ -1061,8 +1072,8 @@ local function BuildOverlay(frame)
     -- Click Casting. Switched off the moment combat starts (the game locks it).
     if portrait and catcher.SetPassThroughButtons then
         local curer = CreateFrame("Button", nil, frame, "SecureActionButtonTemplate")
-        curer:SetPoint("TOPLEFT", portrait, "TOPLEFT", 2, -2)
-        curer:SetPoint("BOTTOMRIGHT", portrait, "BOTTOMRIGHT", -2, 2)
+        curer:SetPoint("TOPLEFT", hold, "TOPLEFT", 2, -2)
+        curer:SetPoint("BOTTOMRIGHT", hold, "BOTTOMRIGHT", -2, 2)
         curer:SetFrameLevel(frame:GetFrameLevel() + 11)
         curer:RegisterForClicks("LeftButtonUp")
         pcall(curer.SetPassThroughButtons, curer, "RightButton", "MiddleButton", "Button4", "Button5")
