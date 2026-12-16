@@ -61,10 +61,10 @@ Ideas from the best class add-ons, rebuilt to keep working in a fight. Lights an
   - **Missing self buff at the pull:** a warning when Inner Fire (or your armor, shield, aura or weapon enchant) is missing as a fight starts or when you enter a dungeon.
   - **Wand check:** priests, mages and warlocks get a warning when no wand is equipped.
 
-## Debug: the add-on checkup
+## Test all: the add-on checkup
 
-Every Last Watch, Tendwell and Stashwise window has a small **Debug** button. It opens the add-on checkup.
-**Run full check** tries every feature of all three add-ons, one at a time, spaced out so the game never
+Every Last Watch, Tendwell and Stashwise window has a small **Test all** button. It opens the add-on checkup
+and starts right away: it tries every feature of all three add-ons, one at a time, spaced out so the game never
 throttles you or drops you: anything that talks to the server waits at least 4 seconds after the last one and
 until the send queues are empty. It pauses in combat, and it never posts in chat, invites, mails or moves items.
 Any error is caught: a step breaking, an error an add-on records while it runs, or the game blocking an action.

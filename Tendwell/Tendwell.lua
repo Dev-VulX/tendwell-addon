@@ -4991,7 +4991,7 @@ function UI.BuildSettings()
         for _, f in ipairs(refreshers) do try(f) end
     end
     for _, p in ipairs(pages) do p:SetScript("OnShow", RefreshPanel) end
-    -- A Debug button on every settings page: opens the add-on checkup (TendwellCheckup.lua).
+    -- A Test all button on every settings page: opens the add-on checkup and starts it (TendwellCheckup.lua).
     if DevVulxCheckup and DevVulxCheckup.AddButton then
         for _, p in ipairs(pages) do pcall(DevVulxCheckup.AddButton, p, "TOPRIGHT", -12, -10) end
     end
