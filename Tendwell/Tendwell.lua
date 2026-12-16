@@ -340,8 +340,10 @@ end
 
 local function try(fn, ...)
     local ok, err = pcall(fn, ...)
-    if not ok and db and db.debug then
-        DEFAULT_CHAT_FRAME:AddMessage("|cffff5555Tendwell error|r: " .. tostring(err))
+    if not ok then
+        -- 2.7.6: every caught error is kept for the Debug report (TendwellCheckup.lua), not only shown in debug mode.
+        if TendwellLogError then pcall(TendwellLogError, "caught", err) end
+        if db and db.debug then DEFAULT_CHAT_FRAME:AddMessage("|cffff5555Tendwell error|r: " .. tostring(err)) end
     end
     return ok
 end
@@ -4987,6 +4989,10 @@ function UI.BuildSettings()
         for _, f in ipairs(refreshers) do try(f) end
     end
     for _, p in ipairs(pages) do p:SetScript("OnShow", RefreshPanel) end
+    -- A Debug button on every settings page: opens the add-on checkup (TendwellCheckup.lua).
+    if DevVulxCheckup and DevVulxCheckup.AddButton then
+        for _, p in ipairs(pages) do pcall(DevVulxCheckup.AddButton, p, "TOPRIGHT", -12, -10) end
+    end
     UI.RefreshPanel = function()
         for _, p in ipairs(pages) do if p:IsVisible() then RefreshPanel() return end end
     end
@@ -5050,6 +5056,8 @@ function UI.BuildMinimapButton()
     btn:SetScript("OnClick", function(_, button)
         if button == "RightButton" then
             RunTest()
+        elseif IsShiftKeyDown() and DevVulxCheckup then
+            DevVulxCheckup.Show()
         else
             UI.OpenSettings()
         end
@@ -5079,6 +5087,7 @@ function UI.BuildMinimapButton()
         GameTooltip:AddDoubleLine("Tendwell", v, 1, 0.82, 0, 0.6, 0.6, 0.6)
         GameTooltip:AddLine("Left-click: settings", 1, 1, 1)
         GameTooltip:AddLine("Right-click: test", 1, 1, 1)
+        GameTooltip:AddLine("Shift-click: debug (add-on checkup)", 1, 1, 1)
         GameTooltip:AddLine("Drag: move this button", 1, 1, 1)
         GameTooltip:Show()
     end)
@@ -5541,3 +5550,15 @@ SlashCmdList.TENDWELL = function(msg)
         Print("tank: " .. (db.tank or "from group roles"))
     end
 end
+
+---------------------------------------------------------------------------
+-- For the add-on checkup (TendwellCheckup.lua): the pieces it tries one at a time.
+---------------------------------------------------------------------------
+TendwellInternals = {
+    UI = UI, CH = CH, db = function() return db end, hooked = hooked,
+    CollectFrames = CollectFrames, HookFrames = HookFrames, RefreshAll = RefreshAll, UpdateUnit = UpdateUnit,
+    UpdateVitals = UpdateVitals, UpdateRange = UpdateRange, CheckBuffs = CheckBuffs, CheckDeaths = CheckDeaths,
+    FastTick = FastTick, ReportMana = ReportMana, Probe = Probe, GroupUnits = GroupUnits, NeedsFor = NeedsFor,
+    KnownTank = KnownTank, ClickBindings = ClickBindings, KnownCures = KnownCures, ReagentNeeds = ReagentNeeds,
+    RunTest = RunTest, MyClass = MyClass, InGroup = InGroup,
+}

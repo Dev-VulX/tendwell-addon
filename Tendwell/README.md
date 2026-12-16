@@ -61,6 +61,17 @@ Ideas from the best class add-ons, rebuilt to keep working in a fight. Lights an
   - **Missing self buff at the pull:** a warning when Inner Fire (or your armor, shield, aura or weapon enchant) is missing as a fight starts or when you enter a dungeon.
   - **Wand check:** priests, mages and warlocks get a warning when no wand is equipped.
 
+## Debug: the add-on checkup
+
+Every Last Watch, Tendwell and Stashwise window has a small **Debug** button. It opens the add-on checkup.
+**Run full check** tries every feature of all three add-ons, one at a time, spaced out so the game never
+throttles you or drops you: anything that talks to the server waits at least 4 seconds after the last one and
+until the send queues are empty. It pauses in combat, and it never posts in chat, invites, mails or moves items.
+Any error is caught: a step breaking, an error an add-on records while it runs, or the game blocking an action.
+When it's done, click **Save for Claude**. The game reloads and writes the report into
+`WTF\Account\<account>\SavedVariables`. Send any one of `LastWatch.lua`, `Tendwell.lua` or `Stashwise.lua`:
+each holds the whole report, and the last 10 runs are kept. `/checkup` opens it too.
+
 ## Settings
 
 Click the minimap button or type `/tw`. Everything is set from the settings pages: Home, Frames, Alerts, Combat, Class, Blizzard and Buffs. Type `/tw test` to preview everything, or `/tw version` to check which version you have.
