@@ -4351,7 +4351,7 @@ function UI.BuildSettings()
         end
     end
 
-    local function NewPage(name, parent, scrolls)
+    local function NewPage(name, parent, scrolls, bottom)
         local page = CreateFrame("Frame")
         page.name = name
         page.parent = parent
@@ -4360,7 +4360,7 @@ function UI.BuildSettings()
             -- Long pages scroll instead of running off the bottom
             local scroll = CreateFrame("ScrollFrame", nil, page, "UIPanelScrollFrameTemplate")
             scroll:SetPoint("TOPLEFT", 0, 0)
-            scroll:SetPoint("BOTTOMRIGHT", -30, 8)
+            scroll:SetPoint("BOTTOMRIGHT", -30, bottom or 8)   -- bottom: room kept for a fixed footer
             local content = CreateFrame("Frame", nil, scroll)
             content:SetSize(W + 40, 1200)
             scroll:SetScrollChild(content)
@@ -4378,7 +4378,8 @@ function UI.BuildSettings()
     -----------------------------------------------------------------------
     -- Home
     -----------------------------------------------------------------------
-    local home = NewPage("Tendwell")
+    -- 2.7.7: the home page scrolls too, so General (Tank, Healer) never spills over the version line or off the window.
+    local home = NewPage("Tendwell", nil, true, 44)
     UI.panel = home
     PageHeader("Tendwell  |cff888888" .. version .. "|r",
         "Healing help on Blizzard's own party, raid and target frames.")
@@ -4398,7 +4399,7 @@ function UI.BuildSettings()
         num:SetTextColor(GOLD[1], GOLD[2], GOLD[3])
         local t = Text("GameFontNormal", st[2], "TOPLEFT", L + 34, y - 4)
         t:SetTextColor(1, 1, 1)
-        Button(st[3], 150, "TOPLEFT", home, "TOPLEFT", L + W - 150, y):SetScript("OnClick", st[4])
+        Button(st[3], 150, "TOPLEFT", cur, "TOPLEFT", L + W - 150, y):SetScript("OnClick", st[4])
         y = y - 32
     end
 
@@ -4420,6 +4421,7 @@ function UI.BuildSettings()
     y = Option("minimap", "Minimap button", "Left-click opens these settings, right-click runs the test. Drag it around the minimap.", y)
     y = NameField("tank", "Tank", "Leave empty to use group roles. Used for the aggro warning, Thorns, Fear Ward and Earth Shield.", y - 4)
     y = NameField("healer", "Healer", "Leave empty to use group roles. Used for Soulstone and other healer picks.", y)
+    EndPage(home, y)
 
     -- Version footer
     local footRule = home:CreateTexture(nil, "ARTWORK")
