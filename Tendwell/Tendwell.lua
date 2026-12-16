@@ -25,6 +25,7 @@ _G["BINDING_NAME_CLICK TendwellFearWardButton:LeftButton"] = "Priest: Fear Ward 
 _G["BINDING_NAME_CLICK TendwellSoulstoneButton:LeftButton"] = "Warlock: Soulstone your healer"
 _G["BINDING_NAME_CLICK TendwellHealthstoneButton:LeftButton"] = "Warlock: make a Healthstone"
 _G["BINDING_NAME_CLICK TendwellLifeTapButton:LeftButton"] = "Warlock: Life Tap (works in combat)"
+_G["BINDING_NAME_CLICK TendwellNightfallButton:LeftButton"] = "Warlock: Shadow Bolt your target (instant when Nightfall lights up)"
 for i, n in ipairs({ "Stoneform", "Escape Artist", "Eureka!", "Will to Survive", "Perception", "Elune's Light", "Shadowmeld",
     "Walk on Air", "Read Ley Line", "Blood Fury", "Shatter Curse", "War Stomp", "Cultivation", "Berserking",
     "Rapid Regeneration", "Will of the Forsaken", "Cannibalize", "Skysight" }) do
@@ -3746,8 +3747,18 @@ function CH.BuildWarlock(bar)
     lt.lit:SetTexCoord(0.07, 0.93, 0.07, 0.93)
     lt.lit:SetTexture(SpellIcon("Life Tap"))
     lt.lit:SetVertexColor(1, 1, 1, 0)
-    local nf = AddLight(bar, "nightfall", "Shadow Bolt", "Nightfall",
-        "Lights up when Nightfall makes your next Shadow Bolt instant. Only shows once you have the Nightfall talent.", "nightfall")
+    -- 2.7.12: Nightfall is a real button too: click it to Shadow Bolt your target; it lights up when the bolt is instant.
+    local nf = AddButton(bar, "nightfall", "TendwellNightfallButton", "Shadow Bolt", "Nightfall: Shadow Bolt", "nightfall")
+    nf.racial = true   -- casts on your current target, no picked target
+    nf.note = "Lights up when Nightfall makes your next Shadow Bolt instant. Click to cast it on your target. Only shows once you have the Nightfall talent."
+    nf.who:SetText("")
+    nf.icon:SetDesaturated(true)
+    nf.icon:SetAlpha(0.45)
+    nf.lit = nf:CreateTexture(nil, "ARTWORK", nil, 2)
+    nf.lit:SetAllPoints()
+    nf.lit:SetTexCoord(0.07, 0.93, 0.07, 0.93)
+    nf.lit:SetTexture(SpellIcon("Shadow Bolt"))
+    nf.lit:SetVertexColor(1, 1, 1, 0)
     -- only once you've taken the Nightfall talent (either rank)
     nf.knows = function()
         if IsPlayerSpell and (IsPlayerSpell(18094) or IsPlayerSpell(18095)) then return true end
