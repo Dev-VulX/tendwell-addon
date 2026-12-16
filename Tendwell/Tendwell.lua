@@ -1117,7 +1117,11 @@ local function BuildOverlay(frame)
     end
 
     -- Range fading only on the portrait party frames (raid frames fade themselves)
+    -- 2.7.14: never your own pet. The game can't range-check your own pet that way, so it came
+    -- back "out of range" and the pet portrait sat grayed out even with the pet right beside you.
     ov.fadeRange = not isCompact and frame ~= PlayerFrame and frame ~= TargetFrame and frame ~= FocusFrame
+        and frame ~= PetFrame
+    if frame == PetFrame and frame.SetAlpha then frame:SetAlpha(1) end
 
     SyncNative(ov)
 
