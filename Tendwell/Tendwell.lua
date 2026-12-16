@@ -1028,26 +1028,16 @@ local function BuildOverlay(frame)
     badge.anim = Pulse(badge, 0.35)
     ov.badge = badge
 
-    -- 2.7.9: the game won't let a secure (clickable) button be anchored to a picture such as the
-    -- portrait ("Cannot anchor protected frames to regions"), so the secure buttons below hang off
-    -- this plain, invisible frame that sits exactly over the portrait instead.
-    local hold
-    if portrait then
-        hold = CreateFrame("Frame", nil, frame)
-        hold:SetAllPoints(portrait)
-        hold:EnableMouse(false)
-        ov.portraitHold = hold
-    end
+    -- 2.7.10: the game won't let a secure (clickable) button be anchored to the portrait picture,
+    -- not even through another frame ("Cannot anchor protected frames to regions"). So the secure
+    -- buttons are anchored to the unit frame itself, at the portrait's measured spot (PlaceSecure).
+    ov.portrait = portrait
 
     -- Invisible secure button over the badge: click it to cast the missing buff
     -- (or rez). Only armed out of combat; switched off the moment combat starts.
     local catcher = CreateFrame("Button", nil, frame, "SecureActionButtonTemplate")
     catcher:SetSize(22, 22)
-    if hold then
-        catcher:SetPoint("CENTER", hold, "TOPRIGHT", -2, -2)
-    else
-        catcher:SetPoint("CENTER", frame, "TOPRIGHT", -4, -4)
-    end
+    catcher:SetPoint("CENTER", frame, "TOPRIGHT", -4, -4)   -- moved over the portrait by PlaceSecure
     catcher:SetFrameLevel(frame:GetFrameLevel() + 12)
     catcher:RegisterForClicks("AnyUp")
     catcher:EnableMouse(false)
@@ -1072,8 +1062,8 @@ local function BuildOverlay(frame)
     -- Click Casting. Switched off the moment combat starts (the game locks it).
     if portrait and catcher.SetPassThroughButtons then
         local curer = CreateFrame("Button", nil, frame, "SecureActionButtonTemplate")
-        curer:SetPoint("TOPLEFT", hold, "TOPLEFT", 2, -2)
-        curer:SetPoint("BOTTOMRIGHT", hold, "BOTTOMRIGHT", -2, 2)
+        curer:SetSize(1, 1)
+        curer:SetPoint("CENTER", frame, "CENTER")   -- moved over the portrait by PlaceSecure
         curer:SetFrameLevel(frame:GetFrameLevel() + 11)
         curer:RegisterForClicks("LeftButtonUp")
         pcall(curer.SetPassThroughButtons, curer, "RightButton", "MiddleButton", "Button4", "Button5")
@@ -1179,9 +1169,32 @@ local function CureForType(kind)
     return best
 end
 
+-- Puts the secure click spots over the portrait, measured against the unit frame (the frame is
+-- allowed as an anchor; the portrait picture isn't). Out of combat only; done again whenever arming.
+function UI.PlaceSecure(ov)
+    local f, p = ov.frame, ov.portrait
+    if not (f and p) or InCombatLockdown() then return end
+    local fl, fb = f:GetLeft(), f:GetBottom()
+    local pl, pb, pw, ph = p:GetLeft(), p:GetBottom(), p:GetWidth(), p:GetHeight()
+    if not (fl and fb and pl and pb and pw and ph) or pw < 4 or ph < 4 then return end
+    local key = string.format("%.1f:%.1f:%.1f:%.1f", pl - fl, pb - fb, pw, ph)
+    if ov.placed == key then return end
+    ov.placed = key
+    if ov.catcher then
+        ov.catcher:ClearAllPoints()
+        ov.catcher:SetPoint("CENTER", f, "BOTTOMLEFT", pl - fl + pw - 2, pb - fb + ph - 2)
+    end
+    if ov.curer then
+        ov.curer:ClearAllPoints()
+        ov.curer:SetSize(math.max(1, pw - 4), math.max(1, ph - 4))
+        ov.curer:SetPoint("BOTTOMLEFT", f, "BOTTOMLEFT", pl - fl + 2, pb - fb + 2)
+    end
+end
+
 local function ArmCurer(ov, kind)
     local c = ov.curer
     if not c or InCombatLockdown() then return end
+    UI.PlaceSecure(ov)
     local unit = FrameUnit(ov.frame)
     local spell, what
     if unit and UnitExists(unit) and UnitIsDeadOrGhost(unit) and not UnitIsUnit(unit, "player") then
@@ -1707,6 +1720,7 @@ end
 local function ArmCatcher(ov, action, who)
     local c = ov.catcher
     if not c or InCombatLockdown() then return end
+    UI.PlaceSecure(ov)
     local unit = FrameUnit(ov.frame)
     c.unit = unit
     if action and unit and db.clickBadges then
