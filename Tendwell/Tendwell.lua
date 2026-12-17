@@ -5142,7 +5142,7 @@ function UI.BuildMinimapButton()
         elseif IsShiftKeyDown() and DevVulxCheckup then
             DevVulxCheckup.Show()
         else
-            UI.OpenSettings()
+            UI.ToggleSettings()
         end
     end)
     btn:SetScript("OnMouseDown", function() icon:SetPoint("TOPLEFT", 8, -7) end)
@@ -5168,7 +5168,7 @@ function UI.BuildMinimapButton()
         GameTooltip:SetOwner(self, "ANCHOR_LEFT")
         local v = (C_AddOns and C_AddOns.GetAddOnMetadata and C_AddOns.GetAddOnMetadata(ADDON, "Version")) or ""
         GameTooltip:AddDoubleLine("Tendwell", v, 1, 0.82, 0, 0.6, 0.6, 0.6)
-        GameTooltip:AddLine("Left-click: settings", 1, 1, 1)
+        GameTooltip:AddLine("Left-click: settings (click again to close)", 1, 1, 1)
         GameTooltip:AddLine("Right-click: test", 1, 1, 1)
         GameTooltip:AddLine("Shift-click: debug (add-on checkup)", 1, 1, 1)
         GameTooltip:AddLine("Drag: move this button", 1, 1, 1)
@@ -5433,7 +5433,7 @@ end
 -- Also listed in the game's AddOns menu on the minimap (the little compartment button),
 -- so settings can still be reached when the minimap button is turned off.
 function Tendwell_OnAddonCompartmentClick(_, button)
-    if button == "RightButton" then RunTest() else UI.OpenSettings() end
+    if button == "RightButton" then RunTest() else UI.ToggleSettings() end
 end
 
 -- Click Casting opens behind the Settings window, so close Settings first
@@ -5457,6 +5457,17 @@ function UI.OpenClickCasting()
             Print("couldn't open Click Casting here - find it in your Spellbook (Click Casting button) or the game menu")
         end
     end)
+end
+
+-- Minimap button and add-on button: click once to open settings, click again to close them,
+-- like every other add-on's button.
+function UI.ToggleSettings()
+    local panel = SettingsPanel or InterfaceOptionsFrame
+    if panel and panel:IsShown() then
+        if HideUIPanel then HideUIPanel(panel) else panel:Hide() end
+        return
+    end
+    UI.OpenSettings()
 end
 
 function UI.OpenSettings()
