@@ -1,37 +1,12 @@
 # Tendwell
 
-Healing help for World of Warcraft: Forever that keeps Blizzard's own party, raid and target frames exactly as they are.
+HealBot-style healing help on Blizzard's own party frames, for World of Warcraft: Forever.
 
-## Install
+**Download:** grab `Tendwell.zip` from the [latest release](https://github.com/Dev-VulX/tendwell-addon/releases/latest) and unzip it straight into `World of Warcraft\_forever_\Interface\AddOns`.
 
-Unzip `Tendwell.zip` straight into `World of Warcraft\_forever_\Interface\AddOns`. You should end up with `AddOns\Tendwell\Tendwell.toc`.
+**WowUp:** add `https://github.com/Dev-VulX/tendwell-addon` as an add-on from GitHub and it will pick up new versions.
 
-Or add this repo to WowUp: `https://github.com/Dev-VulX/tendwell-addon`
-
-## What it does
-
-- **Curable debuffs:** a pulsing ring on the portrait in the debuff's color (magic, curse, poison, disease). Works in combat.
-- **Cure reminder:** hover a glowing portrait to see which of your clicks removes it.
-- **Smart cure and rez:** out of combat, left-click a glowing portrait to cure it, or a fallen friend to rez them.
-- **Two cure keys that work in combat:** Cure yourself, and Cure whoever you're pointing at (Key Bindings > AddOns > Tendwell).
-- **Click reminder:** hover any portrait to see what each of your clicks does; hold Shift, Ctrl or Alt for those sets.
-- **Pets too:** cure glow, low health ring and smart cure on pet portraits.
-- **Five-second rule marker** under your mana bar (druids too, in any form).
-- **Rez helpers:** badges show who is already being rezzed, who has a Soulstone, and which shamans can Reincarnate, so you rez the right person first.
-- **Drinking announce and reagent check:** tells the party when you sit down to drink, and warns when you're low on candles, berries, Ankhs and other reagents.
-- **What Tendwell can see:** one window shows what the game lets add-ons read, right now and in your last fight.
-- **Low health ring and low mana marker** on portraits, in combat too.
-- **Your heal-over-time icons** with countdown sweeps.
-- **Aggro warnings:** when a mob comes off the tank onto someone else, or onto you when you're healing. In Bear Form or Defensive Stance you count as the tank, so it stays quiet.
-- **Threat warnings:** "Ease off" before your healing pulls a mob off the tank, and, when you tank, a warning the moment your target turns to someone else and who it's on.
-- **Potion buttons:** one press uses your best mana item (mana gem, mana potion, then Demonic Rune), another your best Healthstone or healing potion. Tendwell picks from your bags; both work in combat and can have their own keys.
-- **Game combat helpers, switched on for you:** cooldown numbers on your buttons, your heals as floating numbers, and your threat % on the target frame. All drawn by the game, so they work in combat.
-- **Smart buffing out of combat:** one button (or one key) casts whatever is missing next: rez, then missing buffs, then ones about to run out. Every class's buffs are built in with sensible defaults per class.
-- **Change buffs on the fly:** right-click any portrait > Tendwell buffs, for just that person or their whole class.
-- **Drag an item onto a portrait** to open a trade window.
-- **Blizzard built-ins:** turns on the game's own spoken party health alerts and raid frame helpers, without the chatty extras.
-
-Healing clicks come from the game's own Click Casting.
+See [Tendwell/README.md](Tendwell/README.md) for what it does.
 
 ## Class extras (2.6, damage helpers 2.7)
 
@@ -50,7 +25,7 @@ Ideas from the best class add-ons, rebuilt to keep working in a fight. Lights an
 - **Paladin**
   - **Shared blessings, PallyPower style:** Tendwell paladins in a group tell each other which blessing each class gets, and move off any blessing another paladin already covers.
 - **Warlock**
-  - **Soulstone button:** uses your best soulstone on your healer (you, when you're the healer or solo). It glows when they don't have one; with no stone in your bags it makes one. It has its own key.
+  - **Soulstone button:** uses your best soulstone on your target when it's a friendly player, otherwise on your healer (you, when you're the healer or solo), in combat too. It glows when they don't have one; with no stone in your bags it makes one. It has its own key.
   - **Healthstone button:** makes a Healthstone and glows when you have none. The number on it is your Soul Shard count. It has its own key.
   - **Life Tap light:** lit when your mana is below the level you pick.
   - **Nightfall light:** lit when your next Shadow Bolt is instant. It only appears once you have the Nightfall talent.
@@ -60,18 +35,3 @@ Ideas from the best class add-ons, rebuilt to keep working in a fight. Lights an
   - **Your debuffs on your target:** a row of icons showing only the DoTs, curses and stings you put on your target, with the time left. The game draws it, so it's exact and works in combat. Turn on a second row for your focus to keep two enemies dotted. (For seconds on the icons, turn on Options > Action Bars > Show Numbers for Cooldowns.)
   - **Missing self buff at the pull:** a warning when Inner Fire (or your armor, shield, aura or weapon enchant) is missing as a fight starts or when you enter a dungeon.
   - **Wand check:** priests, mages and warlocks get a warning when no wand is equipped.
-
-## Test all: the add-on checkup
-
-Every Last Watch, Tendwell and Stashwise window has a small **Test all** button. It opens the add-on checkup
-and starts right away: it tries every feature of all three add-ons, one at a time, spaced out so the game never
-throttles you or drops you: anything that talks to the server waits at least 4 seconds after the last one and
-until the send queues are empty. It pauses in combat, and it never posts in chat, invites, mails or moves items.
-Any error is caught: a step breaking, an error an add-on records while it runs, or the game blocking an action.
-When it's done, click **Save for Claude**. The game reloads and writes the report into
-`WTF\Account\<account>\SavedVariables`. Send any one of `LastWatch.lua`, `Tendwell.lua` or `Stashwise.lua`:
-each holds the whole report, and the last 10 runs are kept. `/checkup` opens it too.
-
-## Settings
-
-Click the minimap button or type `/tw`. Everything is set from the settings pages: Home, Frames, Alerts, Combat, Class, Blizzard and Buffs. Type `/tw test` to preview everything, or `/tw version` to check which version you have.

@@ -22,7 +22,7 @@ _G["BINDING_NAME_CLICK TendwellManaPotionButton:LeftButton"] = "Use your best ma
 _G["BINDING_NAME_CLICK TendwellHealthPotionButton:LeftButton"] = "Use your best Healthstone or healing potion (works in combat)"
 _G["BINDING_NAME_CLICK TendwellInnervateButton:LeftButton"] = "Druid: Innervate your healer (works in combat)"
 _G["BINDING_NAME_CLICK TendwellFearWardButton:LeftButton"] = "Priest: Fear Ward the tank (works in combat)"
-_G["BINDING_NAME_CLICK TendwellSoulstoneButton:LeftButton"] = "Warlock: Soulstone your healer"
+_G["BINDING_NAME_CLICK TendwellSoulstoneButton:LeftButton"] = "Warlock: Soulstone your target (or your healer)"
 _G["BINDING_NAME_CLICK TendwellHealthstoneButton:LeftButton"] = "Warlock: make a Healthstone"
 _G["BINDING_NAME_CLICK TendwellLifeTapButton:LeftButton"] = "Warlock: Life Tap (works in combat)"
 _G["BINDING_NAME_CLICK TendwellNightfallButton:LeftButton"] = "Warlock: Shadow Bolt your target (instant when Nightfall lights up)"
@@ -146,7 +146,7 @@ local BUFF_SLOTS = {
             { id = "demonskin",  name = "Demon Skin",  single = "Demon Skin" },
           } },
         { id = "soulstone", label = "Soulstone", kind = "unit", mine = true, defaults = ALL_OFF, tank = "class", healer = "on",
-          help = "Uses the best Soulstone in your bags. On the healer by default.",
+          help = "Uses the best Soulstone in your bags. On your friendly target, else the healer.",
           choices = { { id = "on", name = "Soulstone", item = "Soulstone", match = "suffix", aura = "Soulstone Resurrection" } } },
         { id = "breath", label = "Unending Breath", kind = "unit", defaults = ALL_OFF, tank = "class",
           help = "For underwater areas. Off by default.",
@@ -2319,6 +2319,7 @@ PW:SetScript("OnEvent", function(self, event, arg1, ...)
         end
         try(CheckBuffs)
         try(UI.CH.RepointStrip, u)
+        if u == "target" and UI.CH.SoulstoneLabel then try(UI.CH.SoulstoneLabel) end
     elseif event == "UNIT_THREAT_SITUATION_UPDATE" then
         if IsGroupUnit(arg1) then try(UpdateAggro, arg1) end
     elseif event == "PLAYER_REGEN_DISABLED" then
@@ -3804,7 +3805,25 @@ function CH.BuildWarlock(bar)
     end
 end
 
--- Soulstone: on your healer (or you, when you're the healer or solo), using the best stone in your bags.
+-- Soulstone: on your target when it's a friendly living player (2.7.17), else on your healer
+-- (or you, when you're the healer or solo), using the best stone in your bags.
+-- The target part is a macro condition, so it follows your target even in combat.
+local function SoulstoneTargetOK()
+    return UnitExists("target") and UnitIsPlayer("target") and not UnitIsUnit("target", "player")
+        and UnitCanAssist("player", "target") and not UnitIsDeadOrGhost("target")
+end
+
+-- Just the label and the glow's unit; safe in combat (no secure attributes).
+function CH.SoulstoneLabel()
+    local b = CH.soulstone
+    if not b or not b:IsShown() or not b.fallback then return end
+    local u = (b.stone and SoulstoneTargetOK()) and "target" or b.fallback
+    b.unit = u
+    b.whoName = UnitIsUnit(u, "player") and "you" or (safe(UnitName(u)) or u)
+    b.who:SetText(b.whoName)
+    b.missing = FindAuraByName(u, "Soulstone Resurrection", "HELPFUL") == nil
+end
+
 function CH.AimSoulstone()
     local b = CH.soulstone
     if not b or InCombatLockdown() then return end
@@ -3816,14 +3835,24 @@ function CH.AimSoulstone()
     end
     local stone = BestInBags(SOULSTONES)
     b.stone = stone
-    b:SetAttribute("item", stone)
-    b:SetAttribute("type", stone and "item" or "spell")
-    -- no stone yet: the button makes one
-    if not stone then b:SetAttribute("spell", KnownName(unpack(SS_SPELLS)) or "Create Soulstone") else b:SetAttribute("spell", nil) end
+    b.fallback = target
+    if stone then
+        -- your friendly target first, else the healer (or you)
+        b:SetAttribute("type", "macro")
+        b:SetAttribute("macrotext", ("/use [@target,help,nodead] %s; [@%s] %s"):format(stone, target, stone))
+        b:SetAttribute("item", nil); b:SetAttribute("spell", nil)
+    else
+        -- no stone yet: the button makes one
+        b:SetAttribute("type", "spell")
+        b:SetAttribute("macrotext", nil); b:SetAttribute("item", nil)
+        b:SetAttribute("spell", KnownName(unpack(SS_SPELLS)) or "Create Soulstone")
+    end
     b.icon:SetTexture(CH.SoulstoneIcon()) -- item pictures can load late, so set it again each time
     b.icon:SetDesaturated(not stone)
     Aim(b, target)
-    b.note = stone and ("Uses your " .. stone .. ". Glows when they don't have one on them.")
+    CH.SoulstoneLabel()
+    b.note = stone and ("Uses your " .. stone .. " on your target when it's a friendly player, otherwise on " ..
+        (UnitIsUnit(target, "player") and "you" or (safe(UnitName(target)) or "your healer")) .. ". Glows when they don't have one on them.")
         or "You don't have a soulstone. Click to make one (uses a Soul Shard)."
 end
 
@@ -3840,7 +3869,7 @@ function CH.SlowWarlock()
     end
     local ss = CH.soulstone
     if ss and ss.unit and UnitExists(ss.unit) then
-        ss.missing = FindAuraByName(ss.unit, "Soulstone Resurrection", "HELPFUL") == nil
+        CH.SoulstoneLabel()
     end
     -- no demon out (and you know how to summon one)
     if db.demonWarn and KnowsSpell("Summon Imp") and not UnitExists("pet") and not UnitIsDeadOrGhost("player")
@@ -4695,7 +4724,7 @@ function UI.BuildSettings()
 
     y = Section("Warlock", y - 8)
     y = Option("soulstoneButton", "Soulstone button",
-        "One press puts your best soulstone on your healer (on you when you're the healer or solo). The target is picked before each fight. It glows when they don't have one. No stone in your bags? It makes one.", y)
+        "One press puts your best soulstone on your target when it's a friendly player, otherwise on your healer (on you when you're the healer or solo). It follows your target, in combat too. It glows when they don't have one. No stone in your bags? It makes one.", y)
     y = Option("healthstoneButton", "Healthstone button and shard count",
         "Makes a Healthstone, and glows when you don't have one. The number on it is your Soul Shards.", y)
     local ly = y

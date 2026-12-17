@@ -25,7 +25,7 @@ Ideas from the best class add-ons, rebuilt to keep working in a fight. Lights an
 - **Paladin**
   - **Shared blessings, PallyPower style:** Tendwell paladins in a group tell each other which blessing each class gets, and move off any blessing another paladin already covers.
 - **Warlock**
-  - **Soulstone button:** uses your best soulstone on your healer (you, when you're the healer or solo). It glows when they don't have one; with no stone in your bags it makes one. It has its own key.
+  - **Soulstone button:** uses your best soulstone on your target when it's a friendly player, otherwise on your healer (you, when you're the healer or solo), in combat too. It glows when they don't have one; with no stone in your bags it makes one. It has its own key.
   - **Healthstone button:** makes a Healthstone and glows when you have none. The number on it is your Soul Shard count. It has its own key.
   - **Life Tap light:** lit when your mana is below the level you pick.
   - **Nightfall light:** lit when your next Shadow Bolt is instant. It only appears once you have the Nightfall talent.
