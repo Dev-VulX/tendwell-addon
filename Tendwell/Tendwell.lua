@@ -415,8 +415,11 @@ local function SpellIcon(name)
         local ok, tex = pcall(C_Spell.GetSpellTexture, name)
         if ok and tex then return tex end
     end
-    if GetSpellTexture then return GetSpellTexture(name) end
-    return 134400 -- question mark
+    if GetSpellTexture then
+        local ok, tex = pcall(GetSpellTexture, name)
+        if ok and tex then return tex end
+    end
+    return 134400 -- question mark (2.7.15: never a blank button)
 end
 
 local function FindAuraByName(unit, name, filter)
@@ -3108,6 +3111,10 @@ local function Edge(f, r, g, b)
     rim:SetColorTexture(r, g, b, 1)
     rim:SetPoint("TOPLEFT", -1, 1)
     rim:SetPoint("BOTTOMRIGHT", 1, -1)
+    -- 2.7.15: dark inside the rim, so a dimmed or missing icon reads dark, not as a green block
+    local fill = f:CreateTexture(nil, "BORDER", nil, 1)
+    fill:SetColorTexture(0.05, 0.05, 0.05, 1)
+    fill:SetAllPoints()
     return rim
 end
 
@@ -3731,9 +3738,28 @@ function CH.FastRacials()
     end
 end
 
+-- The soulstone picture: from the item (all ranks share it), else the Create Soulstone spell you know.
+local SOULSTONE_ITEM = 5232 -- Minor Soulstone
+function CH.SoulstoneIcon()
+    local tex
+    if C_Item and C_Item.GetItemIconByID then
+        local ok, t = pcall(C_Item.GetItemIconByID, SOULSTONE_ITEM)
+        if ok and t then tex = t end
+    end
+    if not tex and GetItemIcon then
+        local ok, t = pcall(GetItemIcon, SOULSTONE_ITEM)
+        if ok and t then tex = t end
+    end
+    if not tex then
+        local spell = KnownName(unpack(SS_SPELLS))
+        if spell then tex = SpellIcon(spell) end
+    end
+    return tex or 134336 -- the soulstone orb picture
+end
+
 function CH.BuildWarlock(bar)
     local ss = AddButton(bar, "soulstone", "TendwellSoulstoneButton", "Create Soulstone", "Soulstone", "soulstoneButton")
-    ss.icon:SetTexture(5232) -- the soulstone itself
+    ss.icon:SetTexture(CH.SoulstoneIcon()) -- 2.7.15: the soulstone's real picture (5232 was its item number, which showed blank)
     ss.knows = function() return KnowsAny(unpack(SS_SPELLS)) end
     ss:SetAttribute("type", "item")
     ss:SetAttribute("spell", nil)
@@ -3794,6 +3820,7 @@ function CH.AimSoulstone()
     b:SetAttribute("type", stone and "item" or "spell")
     -- no stone yet: the button makes one
     if not stone then b:SetAttribute("spell", KnownName(unpack(SS_SPELLS)) or "Create Soulstone") else b:SetAttribute("spell", nil) end
+    b.icon:SetTexture(CH.SoulstoneIcon()) -- item pictures can load late, so set it again each time
     b.icon:SetDesaturated(not stone)
     Aim(b, target)
     b.note = stone and ("Uses your " .. stone .. ". Glows when they don't have one on them.")
