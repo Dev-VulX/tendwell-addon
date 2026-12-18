@@ -75,3 +75,7 @@ each holds the whole report, and the last 10 runs are kept. `/checkup` opens it 
 ## Settings
 
 Click the minimap button or type `/tw`. Everything is set from the settings pages: Home, Frames, Alerts, Combat, Class, Blizzard and Buffs. Type `/tw test` to preview everything, or `/tw version` to check which version you have.
+
+## Errors get saved
+
+An error recorder ships in all of Dave's add-ons (Last Watch, Tendwell, Stashwise, Handiwork, See You Soon, Chat Scribe). Any error one of them hits is saved with the add-on, version, message, where it happened and how often, in that add-on's own file in `WTF\Account\<account>\SavedVariables`. The first time a new error happens, a small notice pops up with a **Show errors** button; the window has **Copy all** to paste the list somewhere.

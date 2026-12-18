@@ -345,6 +345,7 @@ local function try(fn, ...)
     if not ok then
         -- 2.7.6: every caught error is kept for the Debug report (TendwellCheckup.lua), not only shown in debug mode.
         if TendwellLogError then pcall(TendwellLogError, "caught", err) end
+        do local R = _G.DevVulxErrors; if R and R.Caught then pcall(R.Caught, "Tendwell", err) end end
         if db and db.debug then DEFAULT_CHAT_FRAME:AddMessage("|cffff5555Tendwell error|r: " .. tostring(err)) end
     end
     return ok
