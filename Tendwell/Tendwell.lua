@@ -3844,33 +3844,6 @@ function CH.SoulstoneLabel()
     b.missing = FindAuraByName(u, "Soulstone Resurrection", "HELPFUL") == nil
 end
 
--- 2.7.20: aim the Soulstone at the moment of the click, in combat too (secure snippet, no macro).
-function CH.WrapSoulstone(b)
-    if b.wrapTried or InCombatLockdown() then return end
-    b.wrapTried = true
-    local ok, err = pcall(function()
-        local header = CreateFrame("Frame", nil, UIParent, "SecureHandlerBaseTemplate")
-        SecureHandlerWrapScript(b, "OnClick", header, [[
-            if UnitExists("target") and UnitIsPlayer("target") and PlayerCanAssist("target") and not UnitIsDead("target") then
-                self:SetAttribute("unit", "target")
-            else
-                self:SetAttribute("unit", self:GetAttribute("tw-fallback"))
-            end
-        ]])
-    end)
-    b.wrapped = ok
-    if not ok and TendwellLogError then pcall(TendwellLogError, "soulstone aim", err) end
-    -- debugger: one line per click saying who you had targeted and where the stone was sent
-    b:HookScript("PostClick", function(self)
-        local tname = UnitExists("target") and (safe(UnitName("target")) or "?") or "nobody"
-        local u = self:GetAttribute("unit")
-        local line = "soulstone click: target " .. tname .. ", sent to " .. tostring(u and (safe(UnitName(u)) or u) or "game's choice")
-            .. " (" .. (self.wrapped and "aimed on click" or "no pre-click, game picks") .. ", " .. tostring(self:GetAttribute("item")) .. ")"
-        local R = _G.DevVulxErrors; if R and R.Note then pcall(R.Note, "Tendwell", line) end
-        if db and db.debug then DEFAULT_CHAT_FRAME:AddMessage("|cff88ccffTendwell|r " .. line) end
-    end)
-end
-
 function CH.AimSoulstone()
     local b = CH.soulstone
     if not b or InCombatLockdown() then return end
@@ -3883,28 +3856,20 @@ function CH.AimSoulstone()
     local stone = BestInBags(SOULSTONES)
     b.stone = stone
     b.fallback = target
-    b:SetAttribute("tw-fallback", target)
-    b:SetAttribute("macrotext", nil)
     if stone then
-        -- 2.7.20: a plain item button (the kind that's always worked), aimed at the moment you click:
-        -- a secure pre-click picks your target if it's a friendly living player, else the healer (or you).
-        -- 2.7.17's macro version didn't land on the target in game.
-        b:SetAttribute("type", "item")
-        b:SetAttribute("item", stone)
-        b:SetAttribute("spell", nil)
-        CH.WrapSoulstone(b)
+        -- your friendly target first, else the healer (or you)
+        b:SetAttribute("type", "macro")
+        b:SetAttribute("macrotext", ("/use [@target,help,nodead] %s; [@%s] %s"):format(stone, target, stone))
+        b:SetAttribute("item", nil); b:SetAttribute("spell", nil)
     else
         -- no stone yet: the button makes one
         b:SetAttribute("type", "spell")
-        b:SetAttribute("item", nil)
+        b:SetAttribute("macrotext", nil); b:SetAttribute("item", nil)
         b:SetAttribute("spell", KnownName(unpack(SS_SPELLS)) or "Create Soulstone")
     end
     b.icon:SetTexture(CH.SoulstoneIcon()) -- item pictures can load late, so set it again each time
     b.icon:SetDesaturated(not stone)
     Aim(b, target)
-    -- with the pre-click in place it re-aims every click; without it, leave the unit empty so the
-    -- game uses the stone the normal way: on your friendly target, else on you
-    if stone and not b.wrapped then b:SetAttribute("unit", nil) end
     CH.SoulstoneLabel()
     b.note = stone and ("Uses your " .. stone .. " on your target when it's a friendly player, otherwise on " ..
         (UnitIsUnit(target, "player") and "you" or (safe(UnitName(target)) or "your healer")) .. ". Glows when they don't have one on them.")
