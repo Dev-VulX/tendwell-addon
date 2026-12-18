@@ -2240,7 +2240,26 @@ for _, e in ipairs({ "ADDON_LOADED", "PLAYER_LOGIN", "PLAYER_ENTERING_WORLD", "G
     pcall(PW.RegisterEvent, PW, e)
 end
 
+-- 2.7.19: a few lines of activity for the shared error recorder, so an error's lead-up is saved too.
+-- (kept inside UI: this file is at Lua's limit of 200 top-level locals)
+do
+local noteGroup
+local function Note(text) local R = _G.DevVulxErrors; if R and R.Note then pcall(R.Note, "Tendwell", text) end end
+UI.NoteEvent = function(event)
+    if event == "PLAYER_REGEN_DISABLED" then Note("combat started")
+    elseif event == "PLAYER_REGEN_ENABLED" then Note("combat ended")
+    elseif event == "GROUP_ROSTER_UPDATE" then
+        local n = GetNumGroupMembers and GetNumGroupMembers() or 0
+        local kind = (IsInRaid and IsInRaid()) and "raid" or (n > 0 and "party" or "solo")
+        local now = kind .. " " .. n
+        if now ~= noteGroup then noteGroup = now; Note("group: " .. (n > 0 and (kind .. " of " .. n) or "solo")) end
+    elseif event == "PLAYER_LOGIN" then Note("Tendwell " .. ((C_AddOns and C_AddOns.GetAddOnMetadata and C_AddOns.GetAddOnMetadata(ADDON, "Version")) or "?") .. " starting")
+    end
+end
+end
+
 PW:SetScript("OnEvent", function(self, event, arg1, ...)
+    if event == "PLAYER_REGEN_DISABLED" or event == "PLAYER_REGEN_ENABLED" or event == "GROUP_ROSTER_UPDATE" or event == "PLAYER_LOGIN" then pcall(UI.NoteEvent, event) end
     if event == "ADDON_LOADED" then
         if arg1 ~= ADDON then return end
         -- Lets Tendwell users in the same group take turns (drink announcements)
