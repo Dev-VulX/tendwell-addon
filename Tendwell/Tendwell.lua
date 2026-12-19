@@ -2425,7 +2425,8 @@ local function TipHas(pattern)
     for i = 1, GameTooltip:NumLines() do
         local fs = _G["GameTooltipTextLeft" .. i]
         local t = fs and fs:GetText()
-        if t and t:find(pattern) then return true end
+        -- 2.7.22: other players' tooltip lines can be secret in Forever 1.60.1; skip them
+        if t and not isSecret(t) and t:find(pattern) then return true end
     end
     return false
 end
