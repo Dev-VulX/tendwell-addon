@@ -4486,6 +4486,8 @@ function UI.BuildSettings()
         local page = CreateFrame("Frame")
         page.name = name
         page.parent = parent
+        -- 2.8.0: settings pages get the shared Dev-VulX look (the party frames stay Blizzard's)
+        if _G.DevVulxSkin and _G.DevVulxSkin.Hook then pcall(_G.DevVulxSkin.Hook, page, "Tendwell") end
         cur = page
         if scrolls then
             -- Long pages scroll instead of running off the bottom
