@@ -309,6 +309,9 @@ local DEFAULTS = {
     nightfall = true,       -- warlocks: Nightfall (Shadow Trance) light
     demonWarn = true,       -- warlocks: out of combat, warn when no demon is out
     racials = true,         -- every class: your race's abilities (Escape Artist, Eureka, Stoneform...) as buttons
+    -- 2.9 click the game's cooldown rows (ClickCooldowns.lua)
+    clickUtility = true,    -- the small row: click an icon to cast it
+    clickEssential = false, -- the big row too
 }
 
 local SOUNDS = {
@@ -4771,6 +4774,10 @@ function UI.BuildSettings()
         resetBtn:SetScript("OnClick", function() UI.CH.ResetStripPos(); Print("debuff rows put back in their starting spot.") end)
         y = y - 30
     end
+    y = Option("clickUtility", "Click the small cooldown row",
+        "The game's own cooldown rows near your character are look-only. With this on, clicking an icon in the small row casts that spell, in combat too. Hover an icon for its tooltip. The buttons step aside while Edit Mode is open so you can still move the rows.", y)
+    y = Option("clickEssential", "...and the big cooldown row",
+        "The same for the big row above it.", y)
     y = Option("racials", "Racial ability buttons",
         "Your race's active abilities (both of them, like Escape Artist and Eureka! for gnomes, or Stoneform for dwarves) as buttons on the class bar with their cooldowns. Only the ones your character has show. Each can have its own key.", y)
     y = Option("dotFocus", "...and on your focus",

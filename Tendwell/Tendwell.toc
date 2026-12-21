@@ -2,7 +2,7 @@
 ## Title: Tendwell
 ## Notes: HealBot-style help on Blizzard's own party and raid frames: curable debuffs, aggro and threat warnings, HoT timers, range, missing buffs, deaths, potion keys, drag an item to trade. Class extras for druids, priests and paladins.
 ## Author: Dave
-## Version: 2.8.0
+## Version: 2.9.0
 ## IconTexture: Interface\Icons\Spell_Holy_HolyBolt
 ## AddonCompartmentFunc: Tendwell_OnAddonCompartmentClick
 ## SavedVariables: TendwellDB, TendwellErrors
@@ -11,5 +11,6 @@ ErrorRecorder.lua
 Skin.lua
 Look.lua
 Tendwell.lua
+ClickCooldowns.lua
 Checkup.lua
 TendwellCheckup.lua

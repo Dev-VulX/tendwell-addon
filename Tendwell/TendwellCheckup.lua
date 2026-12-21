@@ -111,6 +111,13 @@ local function Steps()
     local m, h = UI.potionPick and UI.potionPick.mana, UI.potionPick and UI.potionPick.health
     return "mana: " .. tostring(m and m.name or "none") .. ", health: " .. tostring(h and h.name or "none")
   end)
+  Add("Clickable cooldown rows", function()
+    local K = _G.TendwellClickCD
+    if not K then return false, "ClickCooldowns.lua didn't load" end
+    if InCombatLockdown() then return "SKIP", "in a fight" end
+    K.Sync()
+    return K.Report()
+  end)
   Add("Cures you know", function()
     local list = {}
     for _, c in ipairs(T.KnownCures() or {}) do list[#list + 1] = tostring(c[1]) end

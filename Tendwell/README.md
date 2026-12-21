@@ -29,6 +29,7 @@ Or add this repo to WowUp: `https://github.com/Dev-VulX/tendwell-addon`
 - **Smart buffing out of combat:** one button (or one key) casts whatever is missing next: rez, then missing buffs, then ones about to run out. Every class's buffs are built in with sensible defaults per class.
 - **Change buffs on the fly:** right-click any portrait > Tendwell buffs, for just that person or their whole class.
 - **Drag an item onto a portrait** to open a trade window.
+- **Click the game's cooldown rows:** the small row of spell icons the game draws near your character (its Cooldown Manager) becomes clickable: click an icon to cast it, in combat too. The big row can be turned on as well (Class page > Every class).
 - **Blizzard built-ins:** turns on the game's own spoken party health alerts and raid frame helpers, without the chatty extras.
 
 Healing clicks come from the game's own Click Casting.
