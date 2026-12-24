@@ -312,6 +312,8 @@ local DEFAULTS = {
     -- 2.9 click the game's cooldown rows (ClickCooldowns.lua)
     clickUtility = true,    -- the small row: click an icon to cast it
     clickEssential = false, -- the big row too
+    -- 2.10 thank strangers who help you (Thanks.lua)
+    thankStrangers = true,
 }
 
 local SOUNDS = {
@@ -4625,6 +4627,10 @@ function UI.BuildSettings()
     y = Option("reagentCheck", "Reagent check", "Warns when you're low on what your group buffs and rez need, like candles, berries or Ankhs. Checks again each time you enter a dungeon or raid.", y)
     Button("Check now", 100, "TOPLEFT", cur, "TOPLEFT", L + W - 110, ry):SetScript("OnClick", function() UI.CheckReagents(true) end)
     y = Option("rezAnnounce", "Announce your rezzes", "Tells your group \"Resurrecting Teren\" so two healers don't rez the same person.", y)
+    local thy, thankBox = y, nil
+    y, thankBox = Option("thankStrangers", "Thank strangers who help you", "When a player outside your group buffs or heals you, your character does /thank at them, at most once every 5 minutes each. Turn on friendly nameplates so the game can tell Tendwell who it was. In a fight the game hides who heals you: buffs and heals over time still on you afterwards get their thanks then.", y)
+    thankBox:HookScript("OnClick", function() if TendwellThanks then TendwellThanks.Changed() end end)
+    Button("Thanks log", 100, "TOPLEFT", cur, "TOPLEFT", L + W - 110, thy):SetScript("OnClick", function() if TendwellThanks then TendwellThanks.Show() end end)
     y = Option("auraCheck", "Paladin aura check", "Paladins: when another paladin joins, one click shows their aura and one more picks a different one for you.", y)
     y = Option("aggroReport", "Aggro test report", "After each fight, says whether the game let Tendwell read aggro. Turn off once you know.", y)
 

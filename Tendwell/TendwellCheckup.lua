@@ -57,6 +57,9 @@ local function Report()
     table.sort(parts)
     out[#out + 1] = "What Tendwell could read in the last fight (" .. tostring(p.when) .. "): " .. table.concat(parts, ", ")
   end
+  local th = db and db.thanksLog or {}
+  out[#out + 1] = "Thanks log (" .. #th .. ")"
+  for _, l in ipairs(th) do out[#out + 1] = "  " .. l end
   local keys = {}
   for k, v in pairs(db or {}) do if type(v) ~= "table" and type(v) ~= "function" then keys[#keys + 1] = k .. "=" .. tostring(v) end end
   table.sort(keys)
@@ -117,6 +120,13 @@ local function Steps()
     if InCombatLockdown() then return "SKIP", "in a fight" end
     K.Sync()
     return K.Report()
+  end)
+  Add("Thank strangers", function()
+    local H = _G.TendwellThanks
+    if not H then return false, "Thanks.lua didn't load" end
+    local text, why = H.Report()
+    if not text then return false, why end
+    return text
   end)
   Add("Cures you know", function()
     local list = {}
