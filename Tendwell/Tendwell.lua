@@ -2870,7 +2870,9 @@ local function PotionCooldown(b)
     local pick = b.pick
     if not pick then b.cd:Clear() return end
     local ok = pcall(function()
-        local start, duration = C_Container.GetItemCooldown(pick.id)
+        local start, duration, enabled = C_Container.GetItemCooldown(pick.id)
+        enabled = safe(enabled)
+        if enabled == false or enabled == 0 then b.cd:Clear() return end -- 2.10.1: on hold, not started yet
         if isSecret(start) or isSecret(duration) then probe.itemCD = false else probe.itemCD = true end
         b.cd:SetCooldown(start, duration)
     end)
@@ -3360,6 +3362,11 @@ local function SpellCooldown(b)
     if not b or not b:IsShown() then return end
     local ok = pcall(function()
         local info = C_Spell.GetSpellCooldown(b.spell)
+        -- 2.10.1: while Shadowmeld (or any spell like it) is still active, its cooldown is on hold
+        -- and the game gives the start time as "now" on every look, so the clock restarted over and
+        -- over (10, 9.5, 10...). No clock until the cooldown really starts.
+        b.cdHeld = safe(info.isEnabled) == false
+        if b.cdHeld then b.cd:Clear() return end
         b.cd:SetCooldown(info.startTime, info.duration)
     end)
     if not ok then b.cd:Clear() end
@@ -3763,6 +3770,23 @@ function CH.FastRacials()
     for _, b in ipairs(CH.racialButtons or {}) do
         if b:IsShown() then SpellCooldown(b) end
     end
+end
+
+-- For the "Test all" checkup: what each racial's cooldown says right now
+function CH.RacialReport()
+    local out = {}
+    for _, b in ipairs(CH.racialButtons or {}) do
+        if b:IsShown() then
+            local ok, info = pcall(C_Spell.GetSpellCooldown, b.spell)
+            if not ok or type(info) ~= "table" then out[#out + 1] = b.spell .. ": no cooldown info"
+            else
+                local dur = safe(info.duration)
+                out[#out + 1] = b.spell .. ": " .. (safe(info.isEnabled) == false and "on hold, clock hidden"
+                    or (dur == nil and "hidden by the game") or (dur > 0 and ("counting, " .. dur .. " sec")) or "ready")
+            end
+        end
+    end
+    return #out > 0 and table.concat(out, "; ") or "no racial buttons showing"
 end
 
 -- The soulstone picture: from the item (all ranks share it), else the Create Soulstone spell you know.

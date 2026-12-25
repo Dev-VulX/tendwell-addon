@@ -114,6 +114,7 @@ local function Steps()
     local m, h = UI.potionPick and UI.potionPick.mana, UI.potionPick and UI.potionPick.health
     return "mana: " .. tostring(m and m.name or "none") .. ", health: " .. tostring(h and h.name or "none")
   end)
+  Add("Racial cooldown clocks", function() return CH.RacialReport and CH.RacialReport() or "not loaded" end)
   Add("Clickable cooldown rows", function()
     local K = _G.TendwellClickCD
     if not K then return false, "ClickCooldowns.lua didn't load" end
