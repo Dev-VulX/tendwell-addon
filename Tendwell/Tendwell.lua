@@ -2936,7 +2936,7 @@ function UI.BuildPotions()
                 GameTooltip:AddLine("None in your bags", 1, 0.3, 0.3)
             end
             local key = PotionKey(kind)
-            GameTooltip:AddLine(key and ("Click, or press " .. key) or "Click it, or give it a key: Key Bindings > AddOns > Tendwell", 0.6, 0.6, 0.6, true)
+            GameTooltip:AddLine(key and ("Click, or press " .. key) or "Click it, or give it a key: Options > Keybindings > Tendwell", 0.6, 0.6, 0.6, true)
             GameTooltip:AddLine("Shift-drag to move", 0.6, 0.6, 0.6)
             GameTooltip:Show()
         end)
@@ -3241,7 +3241,7 @@ local function AddButton(bar, id, name, spell, title, setting)
         if self.note then GameTooltip:AddLine(self.note, 0.4, 1, 0.5, true) end
         local key = GetBindingKey and GetBindingKey("CLICK " .. name .. ":LeftButton")
         GameTooltip:AddLine(key and ("Click, or press " .. ((GetBindingText and GetBindingText(key, true)) or key))
-            or "Click it, or give it a key: Key Bindings > AddOns > Tendwell", 0.6, 0.6, 0.6, true)
+            or "Click it, or give it a key: Options > Keybindings > Tendwell", 0.6, 0.6, 0.6, true)
         GameTooltip:AddLine(self.racial and "Shift-drag to move." or "The target is picked before each fight. Shift-drag to move.", 0.6, 0.6, 0.6, true)
         GameTooltip:Show()
     end)
@@ -4579,7 +4579,7 @@ function UI.BuildSettings()
         "|cffffd100The buff button|r (or your key) casts whatever is missing next. Out of combat only.",
         "|cffffd100Badges|r on portraits: left-click to fix that person, right-click to change their buff.",
         "|cffffd100Hover a glowing portrait|r to see which of your clicks cures it.",
-        "|cffffd100Cure keys|r (Key Bindings > AddOns > Tendwell) work in combat: cure yourself, or whoever you point at.",
+        "|cffffd100Cure keys|r (Options > Keybindings > Tendwell) work in combat: cure yourself, or whoever you point at.",
         "|cffffd100Potion buttons|r always use your best mana or healing item. Give them keys too (Combat page).",
     }) do
         local t = Text("GameFontHighlight", line, "TOPLEFT", L + 8, y)
@@ -4618,7 +4618,7 @@ function UI.BuildSettings()
     y = Option("smartRez", "Smart rez (out of combat)",
         "Left-click a dead party member's portrait to resurrect them. Hover to see which spell it uses.", y)
     y = Option("smartCure", "Smart cure (out of combat)",
-        "Left-click a glowing portrait to cast the right cure on them. Other clicks work as usual. In combat the game locks portrait clicks, so use the two cure keys instead: Cure yourself, and Cure whoever you're pointing at (Key Bindings > AddOns > Tendwell).", y)
+        "Left-click a glowing portrait to cast the right cure on them. Other clicks work as usual. In combat the game locks portrait clicks, so use the two cure keys instead: Cure yourself, and Cure whoever you're pointing at (Options > Keybindings > Tendwell).", y)
 
     y = Section("Health and mana", y - 8)
     local hy = y
@@ -5292,7 +5292,7 @@ end
 
 ---------------------------------------------------------------------------
 -- Buff button: casts the next missing buff (out of combat). Bind a key to it in
--- Options > Keybindings > AddOns > Tendwell.
+-- Options > Keybindings > Tendwell.
 ---------------------------------------------------------------------------
 function UI.BuildBuffButton()
     if UI.buffButton or InCombatLockdown() then return end

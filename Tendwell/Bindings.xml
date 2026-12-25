@@ -1,60 +1,60 @@
 <Bindings>
-	<Binding name="CLICK TendwellBuffButton:LeftButton" header="TENDWELL" category="ADDONS">
+	<Binding name="CLICK TendwellBuffButton:LeftButton" category="Tendwell">
 	</Binding>
-	<Binding name="CLICK TendwellCureMeButton:LeftButton" category="ADDONS">
+	<Binding name="CLICK TendwellCureMeButton:LeftButton" category="Tendwell">
 	</Binding>
-	<Binding name="CLICK TendwellCureHoverButton:LeftButton" category="ADDONS">
+	<Binding name="CLICK TendwellCureHoverButton:LeftButton" category="Tendwell">
 	</Binding>
-	<Binding name="CLICK TendwellManaPotionButton:LeftButton" category="ADDONS">
+	<Binding name="CLICK TendwellManaPotionButton:LeftButton" category="Tendwell">
 	</Binding>
-	<Binding name="CLICK TendwellHealthPotionButton:LeftButton" category="ADDONS">
+	<Binding name="CLICK TendwellHealthPotionButton:LeftButton" category="Tendwell">
 	</Binding>
-	<Binding name="CLICK TendwellInnervateButton:LeftButton" category="ADDONS">
+	<Binding name="CLICK TendwellInnervateButton:LeftButton" category="Tendwell">
 	</Binding>
-	<Binding name="CLICK TendwellFearWardButton:LeftButton" category="ADDONS">
+	<Binding name="CLICK TendwellFearWardButton:LeftButton" category="Tendwell">
 	</Binding>
-	<Binding name="CLICK TendwellSoulstoneButton:LeftButton" category="ADDONS">
+	<Binding name="CLICK TendwellSoulstoneButton:LeftButton" category="Tendwell">
 	</Binding>
-	<Binding name="CLICK TendwellHealthstoneButton:LeftButton" category="ADDONS">
+	<Binding name="CLICK TendwellHealthstoneButton:LeftButton" category="Tendwell">
 	</Binding>
-	<Binding name="CLICK TendwellLifeTapButton:LeftButton" category="ADDONS">
+	<Binding name="CLICK TendwellLifeTapButton:LeftButton" category="Tendwell">
 	</Binding>
-	<Binding name="CLICK TendwellNightfallButton:LeftButton" category="ADDONS">
+	<Binding name="CLICK TendwellNightfallButton:LeftButton" category="Tendwell">
 	</Binding>
-	<Binding name="CLICK TendwellRacial1:LeftButton" category="ADDONS">
+	<Binding name="CLICK TendwellRacial1:LeftButton" category="Tendwell">
 	</Binding>
-	<Binding name="CLICK TendwellRacial2:LeftButton" category="ADDONS">
+	<Binding name="CLICK TendwellRacial2:LeftButton" category="Tendwell">
 	</Binding>
-	<Binding name="CLICK TendwellRacial3:LeftButton" category="ADDONS">
+	<Binding name="CLICK TendwellRacial3:LeftButton" category="Tendwell">
 	</Binding>
-	<Binding name="CLICK TendwellRacial4:LeftButton" category="ADDONS">
+	<Binding name="CLICK TendwellRacial4:LeftButton" category="Tendwell">
 	</Binding>
-	<Binding name="CLICK TendwellRacial5:LeftButton" category="ADDONS">
+	<Binding name="CLICK TendwellRacial5:LeftButton" category="Tendwell">
 	</Binding>
-	<Binding name="CLICK TendwellRacial6:LeftButton" category="ADDONS">
+	<Binding name="CLICK TendwellRacial6:LeftButton" category="Tendwell">
 	</Binding>
-	<Binding name="CLICK TendwellRacial7:LeftButton" category="ADDONS">
+	<Binding name="CLICK TendwellRacial7:LeftButton" category="Tendwell">
 	</Binding>
-	<Binding name="CLICK TendwellRacial8:LeftButton" category="ADDONS">
+	<Binding name="CLICK TendwellRacial8:LeftButton" category="Tendwell">
 	</Binding>
-	<Binding name="CLICK TendwellRacial9:LeftButton" category="ADDONS">
+	<Binding name="CLICK TendwellRacial9:LeftButton" category="Tendwell">
 	</Binding>
-	<Binding name="CLICK TendwellRacial10:LeftButton" category="ADDONS">
+	<Binding name="CLICK TendwellRacial10:LeftButton" category="Tendwell">
 	</Binding>
-	<Binding name="CLICK TendwellRacial11:LeftButton" category="ADDONS">
+	<Binding name="CLICK TendwellRacial11:LeftButton" category="Tendwell">
 	</Binding>
-	<Binding name="CLICK TendwellRacial12:LeftButton" category="ADDONS">
+	<Binding name="CLICK TendwellRacial12:LeftButton" category="Tendwell">
 	</Binding>
-	<Binding name="CLICK TendwellRacial13:LeftButton" category="ADDONS">
+	<Binding name="CLICK TendwellRacial13:LeftButton" category="Tendwell">
 	</Binding>
-	<Binding name="CLICK TendwellRacial14:LeftButton" category="ADDONS">
+	<Binding name="CLICK TendwellRacial14:LeftButton" category="Tendwell">
 	</Binding>
-	<Binding name="CLICK TendwellRacial15:LeftButton" category="ADDONS">
+	<Binding name="CLICK TendwellRacial15:LeftButton" category="Tendwell">
 	</Binding>
-	<Binding name="CLICK TendwellRacial16:LeftButton" category="ADDONS">
+	<Binding name="CLICK TendwellRacial16:LeftButton" category="Tendwell">
 	</Binding>
-	<Binding name="CLICK TendwellRacial17:LeftButton" category="ADDONS">
+	<Binding name="CLICK TendwellRacial17:LeftButton" category="Tendwell">
 	</Binding>
-	<Binding name="CLICK TendwellRacial18:LeftButton" category="ADDONS">
+	<Binding name="CLICK TendwellRacial18:LeftButton" category="Tendwell">
 	</Binding>
 </Bindings>

@@ -13,7 +13,7 @@ Or add this repo to WowUp: `https://github.com/Dev-VulX/tendwell-addon`
 - **Curable debuffs:** a pulsing ring on the portrait in the debuff's color (magic, curse, poison, disease). Works in combat.
 - **Cure reminder:** hover a glowing portrait to see which of your clicks removes it.
 - **Smart cure and rez:** out of combat, left-click a glowing portrait to cure it, or a fallen friend to rez them.
-- **Two cure keys that work in combat:** Cure yourself, and Cure whoever you're pointing at (Key Bindings > AddOns > Tendwell).
+- **Two cure keys that work in combat:** Cure yourself, and Cure whoever you're pointing at (Options > Keybindings > Tendwell).
 - **Click reminder:** hover any portrait to see what each of your clicks does; hold Shift, Ctrl or Alt for those sets.
 - **Pets too:** cure glow, low health ring and smart cure on pet portraits.
 - **Five-second rule marker** under your mana bar (druids too, in any form).
