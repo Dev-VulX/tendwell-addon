@@ -102,6 +102,7 @@ local function Steps()
     local need = T.NeedsFor("player") or {}
     return #need .. " buffs missing on you"
   end)
+  Add("Buff ranks by level", function() return TendwellBuffRanks.Status() end)
   Add("Fast checks (every half second)", function() T.FastTick() end)
   Add("Low mana report", function() T.ReportMana() end)
   Add("Threat warnings", function() if UI.CheckThreat then UI.CheckThreat() end end)

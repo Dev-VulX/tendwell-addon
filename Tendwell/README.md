@@ -27,6 +27,7 @@ Or add this repo to WowUp: `https://github.com/Dev-VulX/tendwell-addon`
 - **Potion buttons:** one press uses your best mana item (mana gem, mana potion, then Demonic Rune), another your best Healthstone or healing potion. Tendwell picks from your bags; both work in combat and can have their own keys.
 - **Game combat helpers, switched on for you:** cooldown numbers on your buttons, your heals as floating numbers, and your threat % on the target frame. All drawn by the game, so they work in combat.
 - **Smart buffing out of combat:** one button (or one key) casts whatever is missing next: rez, then missing buffs, then ones about to run out. Every class's buffs are built in with sensible defaults per class.
+- **The right rank for their level:** buffing someone much lower than you picks the best rank they can have, instead of "Target is too low level".
 - **Change buffs on the fly:** right-click any portrait > Tendwell buffs, for just that person or their whole class.
 - **Drag an item onto a portrait** to open a trade window.
 - **Click the game's cooldown rows:** the small row of spell icons the game draws near your character (its Cooldown Manager) becomes clickable: click an icon to cast it, in combat too. The big row can be turned on as well (Class page > Every class).

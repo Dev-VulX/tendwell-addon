@@ -1595,10 +1595,16 @@ local function WeaponEnchantLeft(invSlot)
     return nil
 end
 
-local function SpellFor(ch)
-    if ch.group and db.groupBuffs and InGroup() and KnowsSpell(ch.group) then return ch.group end
-    if ch.single and KnowsSpell(ch.single) then return ch.single end
-    return ch.group
+-- The spell, and what to cast for it: the best rank this person's level can have (BuffRanks.lua).
+-- The second is false when they're too low for any rank.
+local function SpellFor(ch, unit)
+    local ranks = TendwellBuffRanks
+    if ch.group and db.groupBuffs and InGroup() and KnowsSpell(ch.group) then
+        local cast = ranks.For(ch.group, unit)
+        if cast or not (ch.single and KnowsSpell(ch.single)) then return ch.group, cast end
+    end
+    if ch.single and KnowsSpell(ch.single) then return ch.single, ranks.For(ch.single, unit) end
+    return ch.group, ranks.For(ch.group, unit)
 end
 
 local function CanCast(spell, unit)
@@ -1714,9 +1720,11 @@ local function NeedsFor(unit)
                                 action = { type = "item", item = item, unit = unit, label = ch.name }
                             end
                         else
-                            local spell = SpellFor(ch)
-                            if spell and CanCast(spell, unit) then
-                                action = { type = "spell", spell = spell, unit = unit, label = spell }
+                            local spell, cast = SpellFor(ch, unit)
+                            if spell and cast == false then
+                                status = nil          -- nothing you have works on them yet, so no reminder
+                            elseif spell and CanCast(spell, unit) then
+                                action = { type = "spell", spell = cast, unit = unit, label = spell }
                             end
                         end
                     end
@@ -1738,8 +1746,11 @@ local function NeedsFor(unit)
                 local status = (not l and "missing") or (l <= db.warnSeconds and "low") or nil
                 if status then
                     local spell = (g.cast and KnowsSpell(g.cast) and g.cast) or known
-                    out[#out + 1] = { status = status, left = l, extra = i, icon = SpellIcon(spell),
-                        action = CanCast(spell, unit) and { type = "spell", spell = spell, unit = unit, label = spell } or nil }
+                    local cast = TendwellBuffRanks.For(spell, unit)
+                    if cast then
+                        out[#out + 1] = { status = status, left = l, extra = i, icon = SpellIcon(spell),
+                            action = CanCast(spell, unit) and { type = "spell", spell = cast, unit = unit, label = spell } or nil }
+                    end
                 end
             end
         end
