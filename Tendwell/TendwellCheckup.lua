@@ -63,6 +63,9 @@ local function Report()
   local bl = db and db.bearLog or {}
   out[#out + 1] = "Bear coach (" .. #bl .. ")"
   for _, l in ipairs(bl) do out[#out + 1] = "  " .. l end
+  local cl = db and db.coachLog or {}
+  out[#out + 1] = "Damage coach (" .. #cl .. ")"
+  for _, l in ipairs(cl) do out[#out + 1] = "  " .. l end
   local keys = {}
   for k, v in pairs(db or {}) do if type(v) ~= "table" and type(v) ~= "function" then keys[#keys + 1] = k .. "=" .. tostring(v) end end
   table.sort(keys)
@@ -170,6 +173,13 @@ local function Steps()
     B.Show(); B.win:Hide()
     return B.Report()
   end)
+  Add("Damage coach", function()
+    local D = _G.TendwellDamage
+    if not (D and D.Report) then return false, "DamageCoach.lua didn't load" end
+    if not D.PLAN[T.MyClass() or ""] then return "SKIP", "not for this class" end
+    D.Show(); D.win:Hide()
+    return D.Report()
+  end)
   Add("Priest Fear Ward", function()
     if T.MyClass() ~= "PRIEST" then return "SKIP", "not a priest" end
     CH.ReadFearWards(); CH.CheckFearWards()
@@ -215,5 +225,5 @@ CU.Register({
   report = Report,
   onUncaught = function(msg) TendwellLogError("uncaught", msg) end,
   onBlocked = function(text) TendwellLogError("blocked", text) end,
-  frames = { { "TendwellProbeWindow", -28, -1 }, { "TendwellAuraCheck", -8, -8 }, { "TendwellBearCoach", -28, -1 } },
+  frames = { { "TendwellProbeWindow", -28, -1 }, { "TendwellAuraCheck", -8, -8 }, { "TendwellBearCoach", -28, -1 }, { "TendwellDamageCoach", -28, -1 } },
 })

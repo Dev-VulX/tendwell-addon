@@ -317,6 +317,9 @@ local DEFAULTS = {
     -- 2.11 druids: the bear coach (BearCoach.lua)
     bearCoach = true,       -- Lacerate and Roar lights, and a score after each bear fight
     bearTips = true,        -- one tip in your chat after a fight, at most every 2 minutes
+    -- 2.12 damage coach for the other classes and Cat Form (DamageCoach.lua)
+    damageCoach = true,     -- lights for what to keep up, and your last fight next to your own average
+    damageTips = false,     -- one tip in your chat after a fight, at most every 3 minutes
 }
 
 local SOUNDS = {
@@ -3280,6 +3283,11 @@ function CH.BuildBar()
     elseif cls == "WARLOCK" then
         CH.BuildWarlock(bar)
     end
+    for _, p in ipairs(TendwellDamage and TendwellDamage.PLAN and TendwellDamage.PLAN[cls] or {}) do
+        local s = AddLight(bar, "dmg" .. p[1], p[2], p[6] or p[2],
+            "Lights up in a fight when yours is gone or about to be. Click for the damage coach." .. (p[5] and "" or " It's counted from your own casts, so one that misses still counts."), "damageCoach")
+        s.knows = function() for _, n in ipairs(p[3]) do if KnowsSpell(n) then return true end end return false end
+    end
     CH.BuildRacials(bar)
     bar:Hide()
     CH.bar = bar
@@ -4016,6 +4024,7 @@ function CH.Fast()
             CH.maul.queued:SetShown(queued == true or testing)
         end
         if TendwellBear and TendwellBear.Lights then TendwellBear.Lights(testing) end
+        if TendwellDamage and TendwellDamage.Lights then TendwellDamage.Lights(testing) end
         if CH.cc and CH.cc:IsShown() then
             local on = testing
             if not on and C_UnitAuras and C_UnitAuras.GetPlayerAuraBySpellID then
@@ -4740,7 +4749,15 @@ function UI.BuildSettings()
     PageHeader("Class extras", "Extra help for each class, from the best class add-ons: healing, tanking and damage. Lights and buttons sit on the class bar next to your potion buttons. Shift-drag to move it.")
     local pct = function(v) return v .. "%" end
 
-    y = Section("Druid", -96)
+    y = Section("Damage coach", -96)
+    local dy = y
+    y = Option("damageCoach", "Damage coach",
+        "Warrior, rogue, hunter, mage, shaman, priest, paladin, and druids in Cat Form. Lights for what's worth keeping up, and after a fight your damage next to your own average. It rests while you're the group's healer.", y)
+    Button("Open damage coach", 140, "TOPLEFT", cur, "TOPLEFT", L + W - 150, dy):SetScript("OnClick", function() if TendwellDamage and TendwellDamage.Toggle then TendwellDamage.Toggle() end end)
+    y = Option("damageTips", "One tip after a fight",
+        "The one thing to work on, in your own chat window. Nobody else sees it. At most every 3 minutes.", y)
+
+    y = Section("Druid", y - 8)
     y = Option("druidMana", "Mana bar in Bear and Cat Form",
         "A thin blue bar under your power bar shows your mana while you're shifted, so you know if you can pop out and heal. Works in combat.", y)
     local iy = y
