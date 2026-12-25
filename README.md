@@ -19,7 +19,7 @@ Ideas from the best class add-ons, rebuilt to keep working in a fight. Lights an
   - **Rage light and queued Maul:** in Bear Form, lit when your rage is high; a gold line means Maul is queued.
   - **Frenzied Regeneration prompt:** in Bear Form, lit when your health is low.
   - **Bear coach:** lights for Lacerate stacks and Demoralizing Roar during the fight, then a score, one thing to work on, and how you compare with your average and with other bears.
-- **Damage coach** (warrior, rogue, hunter, mage, shaman, priest, paladin, Cat Form): lights for what's worth keeping up, and your last fight next to your own average.
+  - **Damage coach** (warrior, rogue, hunter, mage, shaman, priest, paladin, Cat Form): lights for what's worth keeping up, and your last fight next to your own average.
 - **Priest**
   - **Weakened Soul on portraits:** a small icon with a countdown on anyone who can't be shielded again yet.
   - **Fear Ward button:** casts Fear Ward on the tank. It glows when your ward on them is gone, and has its own key.
