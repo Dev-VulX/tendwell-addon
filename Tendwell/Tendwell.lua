@@ -314,6 +314,9 @@ local DEFAULTS = {
     clickEssential = false, -- the big row too
     -- 2.10 thank strangers who help you (Thanks.lua)
     thankStrangers = true,
+    -- 2.11 druids: the bear coach (BearCoach.lua)
+    bearCoach = true,       -- Lacerate and Roar lights, and a score after each bear fight
+    bearTips = true,        -- one tip in your chat after a fight, at most every 2 minutes
 }
 
 local SOUNDS = {
@@ -3268,6 +3271,10 @@ function CH.BuildBar()
             "Lights up when your rage is high, so spend it. A gold line along the bottom means Maul is queued for your next swing. Bear Form only.", "rageCap")
         AddLight(bar, "fr", "Frenzied Regeneration", "Frenzied Regeneration",
             "Lights up when your health is low in Bear Form: time for Frenzied Regeneration.", "frPrompt")
+        AddLight(bar, "lac", "Lacerate", "Lacerate",
+            "The number is how many Lacerates you've put on your target. Lit until it's at 5, and glowing when it's about to fall off. On three or more enemies, Swipe instead. Click for the bear coach.", "bearCoach")
+        AddLight(bar, "roar", "Demoralizing Roar", "Demoralizing Roar",
+            "Counts down your Demoralizing Roar and lights up when it's time to use it again. Click for the bear coach.", "bearCoach")
     elseif cls == "PRIEST" then
         AddButton(bar, "fearward", "TendwellFearWardButton", "Fear Ward", "Fear Ward", "fearWardButton")
     elseif cls == "WARLOCK" then
@@ -4008,6 +4015,7 @@ function CH.Fast()
             end
             CH.maul.queued:SetShown(queued == true or testing)
         end
+        if TendwellBear and TendwellBear.Lights then TendwellBear.Lights(testing) end
         if CH.cc and CH.cc:IsShown() then
             local on = testing
             if not on and C_UnitAuras and C_UnitAuras.GetPlayerAuraBySpellID then
@@ -4749,6 +4757,12 @@ function UI.BuildSettings()
     y = Option("frPrompt", "Frenzied Regeneration prompt",
         "In Bear Form, lights up when your health drops below this level. Works in combat.", y)
     Stepper("frPct", 10, 80, 5, pct, "TOPLEFT", cur, "TOPLEFT", L + W - 130, fy)
+    local by = y
+    y = Option("bearCoach", "Bear coach",
+        "Lights for Lacerate stacks and Demoralizing Roar, and a score after each bear fight, next to your average and other bears. Click either light to open it.", y)
+    Button("Open bear coach", 130, "TOPLEFT", cur, "TOPLEFT", L + W - 140, by):SetScript("OnClick", function() if TendwellBear and TendwellBear.Toggle then TendwellBear.Toggle() end end)
+    y = Option("bearTips", "One tip after a bear fight",
+        "The one thing to work on, in your own chat window. Nobody else sees it. At most every 2 minutes.", y)
 
     y = Section("Priest", y - 8)
     y = Option("weakenedSoul", "Weakened Soul on portraits",
@@ -5743,5 +5757,5 @@ TendwellInternals = {
     UpdateVitals = UpdateVitals, UpdateRange = UpdateRange, CheckBuffs = CheckBuffs, CheckDeaths = CheckDeaths,
     FastTick = FastTick, ReportMana = ReportMana, Probe = Probe, GroupUnits = GroupUnits, NeedsFor = NeedsFor,
     KnownTank = KnownTank, ClickBindings = ClickBindings, KnownCures = KnownCures, ReagentNeeds = ReagentNeeds,
-    RunTest = RunTest, MyClass = MyClass, InGroup = InGroup,
+    RunTest = RunTest, MyClass = MyClass, InGroup = InGroup, InBear = InBear, KnowsSpell = KnowsSpell,
 }
