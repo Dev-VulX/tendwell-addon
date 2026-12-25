@@ -105,6 +105,16 @@ local function Steps()
   Add("Fast checks (every half second)", function() T.FastTick() end)
   Add("Low mana report", function() T.ReportMana() end)
   Add("Threat warnings", function() if UI.CheckThreat then UI.CheckThreat() end end)
+  Add("Aggro ring", function()
+    local parts, rings, bars = {}, 0, 0
+    for _, ov in pairs(T.hooked) do
+      if ov.aggro then rings = rings + 1; if ov.aggro.hiddenBar then bars = bars + 1 end end
+    end
+    for who, what in pairs(UI.aggroSeen or {}) do parts[#parts + 1] = who .. ": " .. what end
+    table.sort(parts)
+    if bars < rings then return false, bars .. " of " .. rings .. " rings can show hidden threat" end
+    return rings .. " rings; last seen in a fight: " .. (#parts > 0 and table.concat(parts, ", ") or "nothing yet")
+  end)
   Add("Reagents", function()
     local needs = T.ReagentNeeds() or {}
     UI.CheckReagents(false)

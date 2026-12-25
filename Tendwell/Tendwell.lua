@@ -678,6 +678,23 @@ local function RingBehind(frame, portrait, levelDrop, grow, speed, low)
     return holder
 end
 
+-- For when the game hides the threat number: a copy of the ring drawn as a status
+-- bar from 1 to 2. Threat 1 (high on the list, but nobody is hitting them) leaves it
+-- empty; 2 and 3 (really being attacked) fill it. The game does the comparing.
+function UI.AddHiddenThreatRing(holder)
+    local bar = CreateFrame("StatusBar", nil, holder)
+    bar:SetFrameLevel(holder:GetFrameLevel()) -- stay behind the portrait
+    bar:SetAllPoints(holder.tex)
+    bar:SetStatusBarTexture("Interface\\CharacterFrame\\TempPortraitAlphaMask")
+    local t = bar:GetStatusBarTexture()
+    if t then t:SetBlendMode("ADD") end
+    bar:SetStatusBarColor(1, 0, 0)
+    bar:SetMinMaxValues(1, 2)
+    bar:SetValue(1)
+    bar:Hide()
+    holder.hiddenBar = bar
+end
+
 ---------------------------------------------------------------------------
 -- Blizzard built-ins: game options that do part of the job natively (and work
 -- in combat). The game's own settings are the source of truth; Tendwell just
@@ -1018,6 +1035,7 @@ local function BuildOverlay(frame)
     if not isCompact and not ov.pet then
         ov.aggro = RingBehind(frame, portrait, 1, 11, 0.5, 0.35)
         ov.aggro.tex:SetVertexColor(1, 0, 0)
+        try(UI.AddHiddenThreatRing, ov.aggro)
     end
 
     -- Badge: missing buff / dead
@@ -1374,6 +1392,7 @@ end
 -- 3. Aggro: someone other than the tank is being hit
 ---------------------------------------------------------------------------
 local aggroState = {}
+UI.aggroSeen = {} -- last threat answer per person, for the Debug report
 local threatSeen = { readable = 0, hidden = 0 }
 
 local function UpdateAggro(unit)
@@ -1399,11 +1418,20 @@ local function UpdateAggro(unit)
     for _, ov in ipairs(OverlaysForUnit(unit)) do
         if ov.aggro then
             if hidden then
-                -- We can't read it, but the game can still draw it: the ring's
-                -- brightness is the hidden threat value (0 = off, 1+ = on).
-                local ok = pcall(ov.aggro.tex.SetAlpha, ov.aggro.tex, status)
-                if ok then ShowAnim(ov.aggro) else HideAnim(ov.aggro) end
+                -- We can't read it, but the game can still draw it, and only for
+                -- someone really being attacked (see UI.AddHiddenThreatRing).
+                local bar = ov.aggro.hiddenBar
+                local ok = bar and pcall(bar.SetValue, bar, status)
+                if ok then
+                    if not ov.aggro.testing then ov.aggro.tex:SetAlpha(0) end
+                    bar:Show()
+                    ShowAnim(ov.aggro)
+                else
+                    if bar then bar:Hide() end
+                    HideAnim(ov.aggro)
+                end
             elseif on then
+                if ov.aggro.hiddenBar then ov.aggro.hiddenBar:Hide() end
                 ov.aggro.tex:SetAlpha(1)
                 ShowAnim(ov.aggro)
             else
@@ -1411,6 +1439,8 @@ local function UpdateAggro(unit)
             end
         end
     end
+
+    if active then UI.aggroSeen[UnitLabel(unit)] = hidden and "hidden by the game" or ("threat " .. tostring(status)) end
 
     local key = safe(UnitGUID(unit)) or unit
     if on and not aggroState[key] then
