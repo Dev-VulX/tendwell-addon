@@ -383,6 +383,9 @@ end
 
 -- Warnings that land at the same moment (an area debuff on five people)
 -- are gathered into one line instead of five.
+-- With the world map open, the ones that can wait (buffs, reagents) keep off the
+-- screen, because the game writes them over the map. The badge, the chat line
+-- and the sound still tell you. Aggro, cures and deaths always show.
 local pending = {}
 local function QueueWarn(kind, prefix, who, r, g, b)
     local p = pending[kind]
@@ -398,7 +401,9 @@ local function QueueWarn(kind, prefix, who, r, g, b)
             else
                 text = names[1] .. ", " .. names[2] .. " +" .. (#names - 2) .. " more"
             end
-            ScreenText(p.prefix .. text, p.r, p.g, p.b)
+            if not ((kind == "buff" or kind == "reagent") and WorldMapFrame and WorldMapFrame:IsShown()) then
+                ScreenText(p.prefix .. text, p.r, p.g, p.b)
+            end
             Ping(kind)
         end)
     end
