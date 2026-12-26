@@ -5,6 +5,9 @@
 -- After a fight: how you did next to your own average and next to other bears, and the one thing to work on.
 -- 2.11.4: that one thing pops up on the screen and fades by itself (it used to be a chat line). Nothing shows after a good fight.
 --
+-- 2.11.5: Swipe comes first when there's more than one enemy. Lacerate's light waits until you've Swiped twice since the last one
+-- joined, and stays off while there are three or more. The tip and score count Swipe on two enemies as doing it right.
+--
 -- What the game allows (WoW Forever 1.60.1): the combat log is closed to add-ons and debuffs are hidden in a fight, but
 -- your own casts can be read. So stacks and Roar time are counted from what you press; a Lacerate that misses still counts.
 -- Damage taken comes from the game's own meter after the fight, when it's readable.
@@ -20,7 +23,7 @@ _G.TendwellBear = B
 if not T then return end
 
 local LAC_TIME, LAC_MAX, ROAR_TIME = 15, 5, 30
-local SHORT, KEEP, PACK = 12, 60, 3        -- seconds a fight needs to count; fights kept; enemies that make a pack
+local SHORT, KEEP, PACK, HOLDS = 12, 60, 3, 2        -- seconds a fight needs to count; fights kept; enemies that make a pack; Swipes to hold a group before Lacerate
 B.PEERS = {
     gear = { lac = 5, roar = 26, rate = 19, maul = 4 },
     top = { lac = 5, rate = 40, maul = 25 },
@@ -70,7 +73,7 @@ local kept = {}                             -- target id -> { stacks, when }, wh
 local roarAt = -99
 
 local function New()
-    return { start = GetTime(), n = {}, best = 0, roarOn = 0, early = 0, bear = 0, ticks = 0, foes = 0 }
+    return { start = GetTime(), n = {}, best = 0, roarOn = 0, early = 0, bear = 0, ticks = 0, foes = 0, near = 0, held = 0 }
 end
 
 function B.OnTarget()
@@ -102,7 +105,10 @@ function B.OnCast(id)
         roarAt = now
         if fight then fight.roarFoes = fight.foes end
     end
-    if fight then fight.n[key] = (fight.n[key] or 0) + 1 end
+    if fight then
+        fight.n[key] = (fight.n[key] or 0) + 1
+        if key == "swipe" then fight.held = fight.held + 1 end
+    end
 end
 
 -- Enemies fighting nearby, from nameplates. nil when the game won't say.
@@ -134,7 +140,17 @@ function B.Tick()
         if B.RoarLeft() > 0 then fight.roarOn = fight.roarOn + gap end
     end
     local f = Foes()
-    if f then fight.sawFoes = true; fight.foes = math.max(fight.foes, f) end
+    if f then
+        fight.sawFoes = true
+        fight.foes = math.max(fight.foes, f)
+        if f > fight.near then fight.held = 0 end                   -- somebody new to hold
+        fight.near = f
+    end
+end
+-- Swipe before Lacerate right now? Yes for a pack, and for two until you've Swiped enough to hold them both.
+function B.SwipeFirst()
+    if not (fight and fight.sawFoes) then return false end
+    return fight.near >= PACK or (fight.near == 2 and fight.held < HOLDS)
 end
 
 ---------------------------------------------------------------------------
@@ -142,7 +158,8 @@ end
 ---------------------------------------------------------------------------
 local function Grade(r)
     -- Out of 100: Lacerate 40 (Swipe on a pack), Roar 30, keeping busy 30.
-    local main = r.pack and math.min(1, r.swipe / 14) or (r.lac / LAC_MAX)
+    -- On two, either one is right: Swipe to hold them both, or Lacerate once you have them.
+    local main = r.pack and math.min(1, r.swipe / 14) or r.two and math.min(1, math.max(r.lac / LAC_MAX, r.swipe / 14)) or (r.lac / LAC_MAX)
     return math.floor(main * 40 + math.min(1, r.roar / 80) * 30 + math.min(1, r.rate / B.PEERS.gear.rate) * 30 + 0.5)
 end
 
@@ -150,9 +167,11 @@ end
 local NICE = "Nice work. Lacerate, Roar and your pace all looked good."
 function B.Tip(r)
     if not r then return "Fight something in Bear Form and your first tip shows up here." end
-    if not r.pack and r.lac < 4 and r.knowsLac ~= false then
-        return r.lac == 0 and "You didn't use Lacerate. On one or two enemies, stack it to 5 on the one you're hitting."
-            or ("Lacerate got to " .. r.lac .. " of 5. On one or two enemies, keep pressing it until it's at 5, then Swipe or Maul with what's left.")
+    if r.two then
+        if r.swipe < 5 and r.lac < 4 then return "There was more than one enemy. Swipe a couple of times first to hold them all, then stack Lacerate on the one you're hitting." end
+    elseif not r.pack and r.lac < 4 and r.knowsLac ~= false then
+        return r.lac == 0 and "You didn't use Lacerate. On a single enemy, stack it to 5."
+            or ("Lacerate got to " .. r.lac .. " of 5. On a single enemy, keep pressing it until it's at 5, then Swipe or Maul with what's left.")
     end
     if r.early >= 2 then return "You used Demoralizing Roar again too soon " .. r.early .. " times. It lasts 30 seconds, so save that rage for " .. (r.pack and "Swipe." or "Lacerate.") end
     if r.roar < 60 then return "Demoralizing Roar was up " .. r.roar .. "% of the fight. Use it once at the pull, then again when its light comes on. You take less damage while it's up." end
@@ -237,6 +256,8 @@ local function Finish(f, done, taken)
     local per = function(n) return math.floor((n or 0) / secs * 600 + 0.5) / 10 end
     local r = { at = time(), secs = math.floor(secs + 0.5), lac = f.best, roar = math.floor(f.roarOn / secs * 100 + 0.5), early = f.early,
         rate = per(presses), maul = per(f.n.maul), swipe = per(f.n.swipe), ff = f.n.ff or 0, pack = f.sawFoes and f.foes >= PACK or nil,
+        -- two enemies, or the game hid how many there were and you Swiped like there was a group
+        two = (f.sawFoes and f.foes == 2) or (not f.sawFoes and (f.n.swipe or 0) >= 2) or nil,
         foes = f.sawFoes and f.foes or nil, taken = taken, done = done, knowsLac = T.KnowsSpell("Lacerate") }
     r.score = Grade(r)
     local d = db()
@@ -309,7 +330,7 @@ function B.Lights(testing)
     if L and L:IsShown() then
         local n, left = B.Stacks()
         if testing then n, left = 3, 9 end
-        local lit = testing or (fighting and bear ~= false and (n < LAC_MAX or left < 4))
+        local lit = testing or (fighting and bear ~= false and (n < LAC_MAX or left < 4) and not B.SwipeFirst())
         L.lit:SetVertexColor(1, 1, 1, lit and 1 or 0); L.glow:SetVertexColor(1, 1, 1, lit and left > 0 and left < 4 and 0.9 or 0)
         L.count:SetText(n > 0 and n or "")
         if n >= LAC_MAX then L.count:SetTextColor(0.3, 1, 0.4) else L.count:SetTextColor(1, 0.82, 0.36) end

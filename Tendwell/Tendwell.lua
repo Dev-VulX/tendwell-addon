@@ -3318,7 +3318,7 @@ function CH.BuildBar()
         AddLight(bar, "fr", "Frenzied Regeneration", "Frenzied Regeneration",
             "Lights up when your health is low in Bear Form: time for Frenzied Regeneration.", "frPrompt")
         AddLight(bar, "lac", "Lacerate", "Lacerate",
-            "The number is how many Lacerates you've put on your target. Lit until it's at 5, and glowing when it's about to fall off. On three or more enemies, Swipe instead. Click for the bear coach.", "bearCoach")
+            "The number is how many Lacerates you've put on your target. Lit until it's at 5, and glowing when it's about to fall off. With two enemies it waits until you've Swiped twice to hold them both. With three or more it stays off: Swipe instead. Click for the bear coach.", "bearCoach")
         AddLight(bar, "roar", "Demoralizing Roar", "Demoralizing Roar",
             "Counts down your Demoralizing Roar and lights up when it's time to use it again. Click for the bear coach.", "bearCoach")
     elseif cls == "PRIEST" then
