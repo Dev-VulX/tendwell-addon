@@ -316,7 +316,8 @@ local DEFAULTS = {
     thankStrangers = true,
     -- 2.11 druids: the bear coach (BearCoach.lua)
     bearCoach = true,       -- Lacerate and Roar lights, and a score after each bear fight
-    bearTips = true,        -- a pop-up after a fight with the one thing to do better (nothing after a good fight)
+    bearTips = true,        -- words on the screen after a fight with the one thing to do better (nothing after a good fight)
+    bearBoom = true,        -- and a boom with them
 }
 
 local SOUNDS = {
@@ -4808,11 +4809,12 @@ function UI.BuildSettings()
         "Lights for Lacerate stacks and Demoralizing Roar, and a score after each bear fight, next to your average and other bears. Click either light to open it.", y)
     Button("Open bear coach", 130, "TOPLEFT", cur, "TOPLEFT", L + W - 140, by):SetScript("OnClick", function() if TendwellBear and TendwellBear.Toggle then TendwellBear.Toggle() end end)
     local py2 = y
-    y = Option("bearTips", "Pop-up after a bear fight",
-        "The one thing you could have done better. It fades by itself, and a good fight shows nothing. Drag it to move it, click it for the bear coach.", y)
+    y = Option("bearTips", "Tell me on the screen what to do better",
+        "After a bear fight, one line in big letters that fades by itself. A good fight shows nothing. Press Show me, then drag the words to move them.", y)
     Button("Show me", 130, "TOPLEFT", cur, "TOPLEFT", L + W - 140, py2):SetScript("OnClick", function()
-        if TendwellBear and TendwellBear.Pop then TendwellBear.Pop("This is where it shows up. Drag it wherever you like. It goes away by itself.") end
+        if TendwellBear and TendwellBear.Pop then TendwellBear.Pop("Drag these words wherever you like", true) end
     end)
+    y = Option("bearBoom", "Play a boom with it", nil, y)
 
     y = Section("Priest", y - 8)
     y = Option("weakenedSoul", "Weakened Soul on portraits",

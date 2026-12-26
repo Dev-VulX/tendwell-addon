@@ -3,7 +3,7 @@
 -- During a fight: two lights on the class bar. Lacerate shows how many stacks you've put on your target and lights up
 -- until it's at 5, or when it's about to fall off. Demoralizing Roar lights up when yours has run out.
 -- After a fight: how you did next to your own average and next to other bears, and the one thing to work on.
--- 2.11.4: that one thing pops up on the screen and fades by itself (it used to be a chat line). Nothing shows after a good fight.
+-- 2.11.4: that one thing shows as big words on the screen, with a boom, and fades by itself (it used to be a chat line). Nothing shows after a good fight.
 --
 -- 2.11.5: Swipe comes first when there's more than one enemy. Lacerate's light waits until you've Swiped twice since the last one
 -- joined, and stays off while there are three or more. The tip and score count Swipe on two enemies as doing it right.
@@ -163,90 +163,88 @@ local function Grade(r)
     return math.floor(main * 40 + math.min(1, r.roar / 80) * 30 + math.min(1, r.rate / B.PEERS.gear.rate) * 30 + 0.5)
 end
 
--- The one thing to work on.
+-- The one thing to work on: the full tip for the window, then a short one for the screen.
 local NICE = "Nice work. Lacerate, Roar and your pace all looked good."
 function B.Tip(r)
     if not r then return "Fight something in Bear Form and your first tip shows up here." end
     if r.two then
-        if r.swipe < 5 and r.lac < 4 then return "There was more than one enemy. Swipe a couple of times first to hold them all, then stack Lacerate on the one you're hitting." end
+        if r.swipe < 5 and r.lac < 4 then return "There was more than one enemy. Swipe a couple of times first to hold them all, then stack Lacerate on the one you're hitting.", "Swipe first to hold them all, then Lacerate" end
     elseif not r.pack and r.lac < 4 and r.knowsLac ~= false then
-        return r.lac == 0 and "You didn't use Lacerate. On a single enemy, stack it to 5."
-            or ("Lacerate got to " .. r.lac .. " of 5. On a single enemy, keep pressing it until it's at 5, then Swipe or Maul with what's left.")
+        if r.lac == 0 then return "You didn't use Lacerate. On a single enemy, stack it to 5.", "Use Lacerate: stack it to 5" end
+        return "Lacerate got to " .. r.lac .. " of 5. On a single enemy, keep pressing it until it's at 5, then Swipe or Maul with what's left.",
+            "Lacerate only got to " .. r.lac .. ". Stack it to 5"
     end
-    if r.early >= 2 then return "You used Demoralizing Roar again too soon " .. r.early .. " times. It lasts 30 seconds, so save that rage for " .. (r.pack and "Swipe." or "Lacerate.") end
-    if r.roar < 60 then return "Demoralizing Roar was up " .. r.roar .. "% of the fight. Use it once at the pull, then again when its light comes on. You take less damage while it's up." end
-    if r.pack and r.swipe < 10 then return "That was a pack. Swipe hits three at once, so lean on it more when there are three or more." end
-    if r.ff == 0 then return "Faerie Fire is free in Bear Form and builds threat. Use it on the pull." end
-    if r.rate < 14 then return "There were long gaps between buttons. Faerie Fire costs no rage, so use it while you wait." end
+    if r.early >= 2 then return "You used Demoralizing Roar again too soon " .. r.early .. " times. It lasts 30 seconds, so save that rage for " .. (r.pack and "Swipe." or "Lacerate."), "Too many Roars. It lasts 30 seconds" end
+    if r.roar < 60 then return "Demoralizing Roar was up " .. r.roar .. "% of the fight. Use it once at the pull, then again when its light comes on. You take less damage while it's up.", "Keep Demoralizing Roar up. It was only up " .. r.roar .. "%" end
+    if r.pack and r.swipe < 10 then return "That was a pack. Swipe hits three at once, so lean on it more when there are three or more.", "Swipe more on big packs" end
+    if r.ff == 0 then return "Faerie Fire is free in Bear Form and builds threat. Use it on the pull.", "Open with Faerie Fire. It's free" end
+    if r.rate < 14 then return "There were long gaps between buttons. Faerie Fire costs no rage, so use it while you wait.", "Fill the gaps with Faerie Fire" end
     return NICE
 end
 
 ---------------------------------------------------------------------------
--- The pop-up: one thing to do better, then it fades by itself. Drag it to move it, click it for the coach window.
--- The mouse resting on it keeps it up. It never shows in a fight, and one that's up goes away when a fight starts.
+-- The words on the screen: one thing to do better, with a boom. No box, and the mouse goes straight through. They fade by themselves,
+-- never show in a fight, and go away when one starts. "Show me" in the settings makes them draggable until they fade.
 ---------------------------------------------------------------------------
-local HOLD, FADE = 7, 1
+local HOLD, FADE = 5, 1
 local function PlacePop(f)
     local p = db().bearPopAt
     f:ClearAllPoints()
-    if type(p) == "table" and p[1] and p[2] then f:SetPoint("CENTER", UIParent, "BOTTOMLEFT", p[1], p[2]) else f:SetPoint("TOP", UIParent, "TOP", 0, -170) end
+    if type(p) == "table" and p[1] and p[2] then f:SetPoint("CENTER", UIParent, "BOTTOMLEFT", p[1], p[2]) else f:SetPoint("TOP", UIParent, "TOP", 0, -190) end
 end
 local function BuildPop()
-    -- No name on purpose: Skin.lua dresses named windows and would add a title bar and an X.
-    local f = CreateFrame("Frame", nil, UIParent)
-    f:SetSize(430, 84); f:SetFrameStrata("HIGH"); f:SetClampedToScreen(true)
-    f:SetMovable(true); f:EnableMouse(true); f:RegisterForDrag("LeftButton")
-    local function Tex(layer, r, g, b, a) local t = f:CreateTexture(nil, layer); t:SetColorTexture(r, g, b, a); return t end
-    Tex("BACKGROUND", 0.055, 0.060, 0.170, 0.94):SetAllPoints()
-    for _, e in ipairs({ { "TOPLEFT", "TOPRIGHT" }, { "BOTTOMLEFT", "BOTTOMRIGHT" }, { "TOPLEFT", "BOTTOMLEFT" }, { "TOPRIGHT", "BOTTOMRIGHT" } }) do
-        local t = Tex("BORDER", 0.52, 0.60, 0.92, 0.75)
-        t:SetPoint(e[1]); t:SetPoint(e[2])
-        if e[1]:sub(1, 3) == e[2]:sub(1, 3) then t:SetHeight(1) else t:SetWidth(1) end
-    end
-    local icon = f:CreateTexture(nil, "ARTWORK"); icon:SetSize(44, 44); icon:SetPoint("LEFT", 16, 0)
-    icon:SetTexture("Interface\\Icons\\Ability_Racial_BearForm"); icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
-    f.head = f:CreateFontString(nil, "ARTWORK", "GameFontNormalLarge"); f.head:SetPoint("TOPLEFT", 74, -12); f.head:SetTextColor(1, 0.82, 0.36)
-    f.head:SetText("You could do this better")
-    f.text = f:CreateFontString(nil, "ARTWORK", "GameFontHighlight"); f.text:SetPoint("TOPLEFT", 74, -34); f.text:SetWidth(340)
-    f.text:SetJustifyH("LEFT"); f.text:SetJustifyV("TOP")
+    local f = CreateFrame("Frame", nil, UIParent)       -- no name on purpose, so Skin.lua doesn't dress it as a window
+    f:SetSize(640, 60); f:SetFrameStrata("HIGH"); f:SetClampedToScreen(true)
+    f:SetMovable(true); f:RegisterForDrag("LeftButton"); f:EnableMouse(false)
+    f.text = f:CreateFontString(nil, "OVERLAY", "GameFontNormalHuge")
+    f.text:SetPoint("CENTER"); f.text:SetWidth(640); f.text:SetJustifyH("CENTER")
+    local face = f.text:GetFont()
+    if face then f.text:SetFont(face, 26, "OUTLINE") end
+    f.text:SetTextColor(1, 0.82, 0.36); f.text:SetShadowColor(0, 0, 0, 1); f.text:SetShadowOffset(2, -2)
     f:SetScript("OnUpdate", function(self, gap)
-        if self:IsMouseOver() or self.moving then self.left = math.max(self.left, FADE + 1.5) else self.left = self.left - gap end
+        if self.moving then self.left = math.max(self.left, FADE + 2) else self.left = self.left - gap end
         if self.left <= 0 then self:Hide() return end
         self:SetAlpha(math.min(1, self.left / FADE))
     end)
     f:SetScript("OnDragStart", function(self) self.moving = true; self:StartMoving() end)
     f:SetScript("OnDragStop", function(self)
-        self.moving = nil; self.dropped = GetTime(); self:StopMovingOrSizing()
+        self.moving = nil; self:StopMovingOrSizing()
         local x, y = self:GetCenter()
         if x and y then db().bearPopAt = { x, y }; PlacePop(self) end
-    end)
-    f:SetScript("OnMouseUp", function(self)
-        if self.moving or GetTime() - (self.dropped or 0) < 0.3 then return end     -- that was a drag, not a click
-        self:Hide(); B.Show()
     end)
     f:Hide()
     B.pop = f
     return f
 end
-function B.Pop(text)
+-- Our own boom. A new sound file only loads after the game restarts, so until then one of the game's own warnings stands in.
+function B.Boom()
+    if not db().bearBoom then return "off" end
+    local ok, plays = pcall(PlaySoundFile, "Interface\\AddOns\\Tendwell\\Media\\Boom.ogg", "Master")
+    if ok and plays then return "boom" end
+    pcall(PlaySound, 12197, "Master")
+    return "stand-in (restart the game for the boom)"
+end
+function B.Pop(text, testing)
     B.waiting = nil
     local f = B.pop or BuildPop()
     PlacePop(f)
+    f:EnableMouse(testing and true or false)
     f.text:SetText(text)
-    f:SetHeight(math.max(76, 48 + math.ceil(f.text:GetStringHeight() or 28)))
-    f.left = HOLD + FADE
+    f:SetHeight(math.max(40, math.ceil(f.text:GetStringHeight() or 30) + 8))
+    f.left = (testing and 10 or HOLD) + FADE
     f:SetAlpha(1); f:Show()
+    B.Log("on screen: " .. text .. " Sound: " .. B.Boom())
 end
 function B.HidePop() if B.pop then B.pop.moving = nil; B.pop:Hide() end end
 -- After a fight that counted. A good one shows nothing.
 function B.AfterFight(r)
     B.waiting = nil
     if not db().bearTips then return end
-    local tip = B.Tip(r)
-    if tip == NICE then B.Log("no pop-up, good fight") return end
-    if InCombatLockdown() then B.waiting = tip; B.Log("pop-up waits, already in the next fight") return end
-    B.Log("pop-up: " .. tip)
-    B.Pop(tip)
+    local tip, short = B.Tip(r)
+    if tip == NICE then B.Log("nothing on screen, good fight") return end
+    short = short or tip
+    if InCombatLockdown() then B.waiting = short; B.Log("waits, already in the next fight") return end
+    B.Pop(short)
 end
 
 local function Finish(f, done, taken)
@@ -431,7 +429,7 @@ local function Build()
             GameTooltip:AddLine(date("%b %d, %I:%M %p", r.at) .. ", " .. r.secs .. " seconds" .. (r.foes and r.foes > 0 and (", " .. r.foes .. (r.foes == 1 and " enemy" or " enemies")) or ""), 0.7, 0.7, 0.7)
             if r.taken then GameTooltip:AddLine("Took " .. r.taken .. " damage a second", 1, 1, 1) end
             if r.done then GameTooltip:AddLine("Did " .. r.done .. " damage a second", 1, 1, 1) end
-            GameTooltip:AddLine(B.Tip(r), 1, 1, 1, true)
+            GameTooltip:AddLine((B.Tip(r)), 1, 1, 1, true)
             GameTooltip:Show()
         end)
         b:SetScript("OnLeave", GameTooltip_Hide)
@@ -450,7 +448,7 @@ function B.Refresh()
     local r = list[#list]
     w.score:SetText(r and r.score or "--")
     w.sub:SetText(r and ("out of 100\nlast fight, " .. r.secs .. "s") or "no fights yet")
-    w.tip:SetText(B.Tip(r))
+    w.tip:SetText((B.Tip(r)))
     for i, d in ipairs(ROWS) do
         local key, vals = d[1], {}
         vals[1] = r and not (key == "lac" and r.pack) and r[key] or nil
@@ -493,7 +491,7 @@ function B.Toggle() if B.win and B.win:IsShown() then B.win:Hide() else B.Show()
 function B.Report()
     local d = db()
     return (B.On() and "on" or "off") .. ", " .. #(d.bearFights or {}) .. " fights kept, enemies " .. tostring(Foes() or "not readable or none near")
-        .. ", pop-up " .. (d.bearTips and "on" or "off") .. (B.pop and " (built)" or "") .. ", meter " .. (C_DamageMeter and "there" or "MISSING") .. ", your damage taken last fight " .. tostring(Meter("DamageTaken") or "not readable")
+        .. ", pop-up " .. (d.bearTips and "on" or "off") .. ", sound " .. (d.bearBoom and "on" or "off") .. ", meter " .. (C_DamageMeter and "there" or "MISSING") .. ", your damage taken last fight " .. tostring(Meter("DamageTaken") or "not readable")
 end
 
 ---------------------------------------------------------------------------

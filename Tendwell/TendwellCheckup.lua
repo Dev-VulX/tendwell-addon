@@ -179,7 +179,7 @@ local function Steps()
     if not (B and B.Report) then return false, "BearCoach.lua didn't load" end
     if T.MyClass() ~= "DRUID" then return "SKIP", "not a druid" end
     B.Show(); B.win:Hide()
-    B.Pop("Test: this pop-up goes away by itself.")
+    B.Pop("Test: these words go away by themselves")
     return B.Report()
   end)
   Add("Priest Fear Ward", function()
