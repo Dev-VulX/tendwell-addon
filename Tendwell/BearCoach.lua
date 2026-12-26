@@ -3,6 +3,7 @@
 -- During a fight: two lights on the class bar. Lacerate shows how many stacks you've put on your target and lights up
 -- until it's at 5, or when it's about to fall off. Demoralizing Roar lights up when yours has run out.
 -- After a fight: how you did next to your own average and next to other bears, and the one thing to work on.
+-- 2.11.4: that one thing pops up on the screen and fades by itself (it used to be a chat line). Nothing shows after a good fight.
 --
 -- What the game allows (WoW Forever 1.60.1): the combat log is closed to add-ons and debuffs are hidden in a fight, but
 -- your own casts can be read. So stacks and Roar time are counted from what you press; a Lacerate that misses still counts.
@@ -146,6 +147,7 @@ local function Grade(r)
 end
 
 -- The one thing to work on.
+local NICE = "Nice work. Lacerate, Roar and your pace all looked good."
 function B.Tip(r)
     if not r then return "Fight something in Bear Form and your first tip shows up here." end
     if not r.pack and r.lac < 4 and r.knowsLac ~= false then
@@ -157,7 +159,75 @@ function B.Tip(r)
     if r.pack and r.swipe < 10 then return "That was a pack. Swipe hits three at once, so lean on it more when there are three or more." end
     if r.ff == 0 then return "Faerie Fire is free in Bear Form and builds threat. Use it on the pull." end
     if r.rate < 14 then return "There were long gaps between buttons. Faerie Fire costs no rage, so use it while you wait." end
-    return "Nice work. Lacerate, Roar and your pace all looked good."
+    return NICE
+end
+
+---------------------------------------------------------------------------
+-- The pop-up: one thing to do better, then it fades by itself. Drag it to move it, click it for the coach window.
+-- The mouse resting on it keeps it up. It never shows in a fight, and one that's up goes away when a fight starts.
+---------------------------------------------------------------------------
+local HOLD, FADE = 7, 1
+local function PlacePop(f)
+    local p = db().bearPopAt
+    f:ClearAllPoints()
+    if type(p) == "table" and p[1] and p[2] then f:SetPoint("CENTER", UIParent, "BOTTOMLEFT", p[1], p[2]) else f:SetPoint("TOP", UIParent, "TOP", 0, -170) end
+end
+local function BuildPop()
+    -- No name on purpose: Skin.lua dresses named windows and would add a title bar and an X.
+    local f = CreateFrame("Frame", nil, UIParent)
+    f:SetSize(430, 84); f:SetFrameStrata("HIGH"); f:SetClampedToScreen(true)
+    f:SetMovable(true); f:EnableMouse(true); f:RegisterForDrag("LeftButton")
+    local function Tex(layer, r, g, b, a) local t = f:CreateTexture(nil, layer); t:SetColorTexture(r, g, b, a); return t end
+    Tex("BACKGROUND", 0.055, 0.060, 0.170, 0.94):SetAllPoints()
+    for _, e in ipairs({ { "TOPLEFT", "TOPRIGHT" }, { "BOTTOMLEFT", "BOTTOMRIGHT" }, { "TOPLEFT", "BOTTOMLEFT" }, { "TOPRIGHT", "BOTTOMRIGHT" } }) do
+        local t = Tex("BORDER", 0.52, 0.60, 0.92, 0.75)
+        t:SetPoint(e[1]); t:SetPoint(e[2])
+        if e[1]:sub(1, 3) == e[2]:sub(1, 3) then t:SetHeight(1) else t:SetWidth(1) end
+    end
+    local icon = f:CreateTexture(nil, "ARTWORK"); icon:SetSize(44, 44); icon:SetPoint("LEFT", 16, 0)
+    icon:SetTexture("Interface\\Icons\\Ability_Racial_BearForm"); icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+    f.head = f:CreateFontString(nil, "ARTWORK", "GameFontNormalLarge"); f.head:SetPoint("TOPLEFT", 74, -12); f.head:SetTextColor(1, 0.82, 0.36)
+    f.head:SetText("You could do this better")
+    f.text = f:CreateFontString(nil, "ARTWORK", "GameFontHighlight"); f.text:SetPoint("TOPLEFT", 74, -34); f.text:SetWidth(340)
+    f.text:SetJustifyH("LEFT"); f.text:SetJustifyV("TOP")
+    f:SetScript("OnUpdate", function(self, gap)
+        if self:IsMouseOver() or self.moving then self.left = math.max(self.left, FADE + 1.5) else self.left = self.left - gap end
+        if self.left <= 0 then self:Hide() return end
+        self:SetAlpha(math.min(1, self.left / FADE))
+    end)
+    f:SetScript("OnDragStart", function(self) self.moving = true; self:StartMoving() end)
+    f:SetScript("OnDragStop", function(self)
+        self.moving = nil; self.dropped = GetTime(); self:StopMovingOrSizing()
+        local x, y = self:GetCenter()
+        if x and y then db().bearPopAt = { x, y }; PlacePop(self) end
+    end)
+    f:SetScript("OnMouseUp", function(self)
+        if self.moving or GetTime() - (self.dropped or 0) < 0.3 then return end     -- that was a drag, not a click
+        self:Hide(); B.Show()
+    end)
+    f:Hide()
+    B.pop = f
+    return f
+end
+function B.Pop(text)
+    B.waiting = nil
+    local f = B.pop or BuildPop()
+    PlacePop(f)
+    f.text:SetText(text)
+    f:SetHeight(math.max(76, 48 + math.ceil(f.text:GetStringHeight() or 28)))
+    f.left = HOLD + FADE
+    f:SetAlpha(1); f:Show()
+end
+function B.HidePop() if B.pop then B.pop.moving = nil; B.pop:Hide() end end
+-- After a fight that counted. A good one shows nothing.
+function B.AfterFight(r)
+    B.waiting = nil
+    if not db().bearTips then return end
+    local tip = B.Tip(r)
+    if tip == NICE then B.Log("no pop-up, good fight") return end
+    if InCombatLockdown() then B.waiting = tip; B.Log("pop-up waits, already in the next fight") return end
+    B.Log("pop-up: " .. tip)
+    B.Pop(tip)
 end
 
 local function Finish(f, done, taken)
@@ -176,10 +246,7 @@ local function Finish(f, done, taken)
     B.Log(r.secs .. "s, score " .. r.score .. ", lacerate " .. r.lac .. ", roar " .. r.roar .. "%, early " .. r.early .. ", rate " .. r.rate .. ", maul " .. r.maul
         .. ", swipe " .. r.swipe .. ", enemies " .. tostring(r.foes or "hidden") .. ", taken " .. tostring(taken or "hidden"))
     if B.win and B.win:IsShown() then B.Refresh() end
-    if d.bearTips and (not B.tipAt or GetTime() - B.tipAt > 120) then
-        B.tipAt = GetTime()
-        DEFAULT_CHAT_FRAME:AddMessage("|cff33ff99Tendwell|r bear coach: " .. B.Tip(r))
-    end
+    B.AfterFight(r)
 end
 
 -- Your line on the game's own meter for the fight that just ended.
@@ -198,12 +265,15 @@ local function Meter(kind)
 end
 B.Meter = Meter
 
-function B.Start() if B.On() then fight = New(); lastTick = GetTime() end end
+function B.Start() B.HidePop(); if B.On() then fight = New(); lastTick = GetTime() end end
 function B.Stop()
     local f = fight
     fight, kept = nil, {}
     if not f then return end
-    if f.ticks < SHORT or f.bear < f.ticks * 0.7 then return end     -- too short, or mostly not a bear
+    if f.ticks < SHORT or f.bear < f.ticks * 0.7 then                -- too short, or mostly not a bear
+        if B.waiting and db().bearTips then B.Pop(B.waiting) end     -- the tip from the fight before this one
+        return
+    end
     C_Timer.After(1.5, function() try(function() Finish(f, Meter("DamageDone"), Meter("DamageTaken")) end) end)
 end
 
@@ -402,7 +472,7 @@ function B.Toggle() if B.win and B.win:IsShown() then B.win:Hide() else B.Show()
 function B.Report()
     local d = db()
     return (B.On() and "on" or "off") .. ", " .. #(d.bearFights or {}) .. " fights kept, enemies " .. tostring(Foes() or "not readable or none near")
-        .. ", meter " .. (C_DamageMeter and "there" or "MISSING") .. ", your damage taken last fight " .. tostring(Meter("DamageTaken") or "not readable")
+        .. ", pop-up " .. (d.bearTips and "on" or "off") .. (B.pop and " (built)" or "") .. ", meter " .. (C_DamageMeter and "there" or "MISSING") .. ", your damage taken last fight " .. tostring(Meter("DamageTaken") or "not readable")
 end
 
 ---------------------------------------------------------------------------

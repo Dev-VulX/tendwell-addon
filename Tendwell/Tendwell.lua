@@ -316,7 +316,7 @@ local DEFAULTS = {
     thankStrangers = true,
     -- 2.11 druids: the bear coach (BearCoach.lua)
     bearCoach = true,       -- Lacerate and Roar lights, and a score after each bear fight
-    bearTips = true,        -- one tip in your chat after a fight, at most every 2 minutes
+    bearTips = true,        -- a pop-up after a fight with the one thing to do better (nothing after a good fight)
 }
 
 local SOUNDS = {
@@ -4807,8 +4807,12 @@ function UI.BuildSettings()
     y = Option("bearCoach", "Bear coach",
         "Lights for Lacerate stacks and Demoralizing Roar, and a score after each bear fight, next to your average and other bears. Click either light to open it.", y)
     Button("Open bear coach", 130, "TOPLEFT", cur, "TOPLEFT", L + W - 140, by):SetScript("OnClick", function() if TendwellBear and TendwellBear.Toggle then TendwellBear.Toggle() end end)
-    y = Option("bearTips", "One tip after a bear fight",
-        "The one thing to work on, in your own chat window. Nobody else sees it. At most every 2 minutes.", y)
+    local py2 = y
+    y = Option("bearTips", "Pop-up after a bear fight",
+        "The one thing you could have done better. It fades by itself, and a good fight shows nothing. Drag it to move it, click it for the bear coach.", y)
+    Button("Show me", 130, "TOPLEFT", cur, "TOPLEFT", L + W - 140, py2):SetScript("OnClick", function()
+        if TendwellBear and TendwellBear.Pop then TendwellBear.Pop("This is where it shows up. Drag it wherever you like. It goes away by itself.") end
+    end)
 
     y = Section("Priest", y - 8)
     y = Option("weakenedSoul", "Weakened Soul on portraits",
