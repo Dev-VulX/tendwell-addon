@@ -684,6 +684,9 @@ local function RingBehind(frame, portrait, levelDrop, grow, speed, low)
     end
     holder.tex = tex
     holder.anim = Pulse(holder, low, speed)
+    holder.owner = frame
+    UI.allRings = UI.allRings or {}          -- every ring ever made, so none can be lost track of (UI.DarkenRings)
+    UI.allRings[#UI.allRings + 1] = holder
     return holder
 end
 
@@ -1028,6 +1031,7 @@ local function BuildOverlay(frame)
     -- Low health: red ring whose brightness the game sets from their health
     ov.lowhp = RingBehind(frame, portrait, 2, 10, 0.75, 0.45)
     ov.lowhp.tex:SetVertexColor(1, 0, 0, 0)
+    ov.lowhp.kind = "low health"
 
     -- Low mana: a small water icon the game fades in when their mana is low
     if portrait then
@@ -1044,6 +1048,7 @@ local function BuildOverlay(frame)
     if not isCompact and not ov.pet then
         ov.aggro = RingBehind(frame, portrait, 1, 11, 0.5, 0.35)
         ov.aggro.tex:SetVertexColor(1, 0, 0)
+        ov.aggro.kind = "aggro"
         try(UI.AddHiddenThreatRing, ov.aggro)
     end
 
@@ -1420,19 +1425,90 @@ function UI.NoteRing(kind, unit, on)
         .. ", them: " .. tostring(safe(UnitAffectingCombat(unit))))
 end
 
--- 2.11.9: you're not fighting, so nobody gets an aggro ring. Every ring is put out
--- directly, whoever its frame belongs to now, so one can't be left lit after a fight.
+-- 2.11.17: you're not fighting, so the red rings go dark: hidden AND see-through, so one that won't hide still can't be
+-- seen. An aggro ring always; a low health ring when that person is known to be above the line, or its frame shows nobody.
+-- Works from the list of every ring ever made, not from the frames in use. (2.11.9 only hid the ones on frames in use,
+-- and Eclaire's still stayed lit for 40 seconds after a fight on Dec 27, 2026.)
+-- Each ring puts its own color back when it's next needed (UpdateAggro, UpdateVitals, RunTest).
+function UI.DarkenRing(h)
+    h.anim:Stop()
+    if h.kind == "aggro" then
+        h.tex:SetAlpha(0)
+        if h.hiddenBar then pcall(h.hiddenBar.SetValue, h.hiddenBar, 1); h.hiddenBar:Hide() end
+    else
+        h.tex:SetVertexColor(1, 0, 0, 0)
+    end
+    h:Hide()
+end
 function UI.ClearAggroRings()
-    if UnitAffectingCombat("player") then return end
-    for _, ov in pairs(hooked) do
-        local a = ov.aggro
-        if a and not a.testing then
-            if a.hiddenBar then pcall(a.hiddenBar.SetValue, a.hiddenBar, 1); a.hiddenBar:Hide() end
-            a.anim:Stop()
-            a:Hide()
+    if UnitAffectingCombat("player") then UI.calmSince = nil return end
+    local now = GetTime()
+    UI.calmSince = UI.calmSince or now
+    for _, h in ipairs(UI.allRings or {}) do
+        if h.kind and not h.testing then
+            local ov = hooked[h.owner]
+            local inUse = ov and (ov.aggro == h or ov.lowhp == h) or false
+            local dark = h.kind == "aggro" or not inUse
+            if not dark then
+                local unit = FrameUnit(h.owner)
+                local hp, most = unit and safe(UnitHealth(unit)), unit and safe(UnitHealthMax(unit))
+                dark = not unit or (hp and most and most > 0 and hp / most * 100 >= db.lowHealthPct) or false
+            end
+            if dark then
+                -- still lit well after the fight: that's the bug, so write down exactly which ring it was
+                if h:IsVisible() and now - UI.calmSince > 1.5 and now - (h.told or -60) >= 60 then
+                    h.told = now
+                    local R = _G.DevVulxErrors
+                    if R and R.Note then
+                        pcall(R.Note, "Tendwell", "STUCK RING put out: " .. h.kind .. ", on " .. tostring(FrameUnit(h.owner))
+                            .. ", " .. math.floor(now - UI.calmSince) .. "s after the fight, in use: " .. tostring(inUse))
+                    end
+                end
+                local ok, err = pcall(UI.DarkenRing, h)     -- one that fails can't keep the rest lit
+                if not ok and TendwellLogError then pcall(TendwellLogError, "caught", "ring: " .. tostring(err)) end
+            end
         end
     end
 end
+
+-- What's lit around the party portraits right now, whoever drew it. Saved on every /reload and logout, so when somebody
+-- is red for no reason, a /reload right then records what the red was.
+function UI.LitNow()
+    local out = {}
+    local function Look(f, name, deep)
+        if #out >= 12 or deep > 5 or (f.IsForbidden and f:IsForbidden()) then return end
+        for _, x in ipairs({ f:GetRegions() }) do
+            if #out < 12 and x.GetBlendMode and safe(x:IsVisible()) and safe(x:GetBlendMode()) == "ADD" then
+                local r, g, b, a = x:GetVertexColor()
+                local art = x.GetAtlas and safe(x:GetAtlas()) or x.GetTexture and safe(x:GetTexture())
+                r, g, b, a = safe(r), safe(g), safe(b), safe(a)
+                local ea = x.GetEffectiveAlpha and safe(x:GetEffectiveAlpha())
+                out[#out + 1] = name .. (f.kind and (" " .. f.kind) or "") .. " " .. tostring(art)
+                    .. (r and g and b and string.format(" color %.1f/%.1f/%.1f/%.1f", r, g, b, a or 1) or " color hidden")
+                    .. (ea and string.format(" alpha %.2f", ea) or "")
+            end
+        end
+        for _, k in ipairs({ f:GetChildren() }) do pcall(Look, k, name, deep + 1) end
+    end
+    for _, unit in ipairs(GroupUnits()) do
+        if unit ~= "player" then
+            for _, ov in ipairs(OverlaysForUnit(unit)) do
+                if not ov.compact then pcall(Look, ov.frame, unit, 0) end
+            end
+        end
+    end
+    return out
+end
+UI.lastLook = CreateFrame("Frame")
+UI.lastLook:RegisterEvent("PLAYER_LOGOUT")
+UI.lastLook:SetScript("OnEvent", function()
+    local R = _G.DevVulxErrors
+    if not (R and R.Note and IsInGroup()) then return end
+    local ok, lit = pcall(UI.LitNow)
+    pcall(R.Note, "Tendwell", "lit around party portraits at reload: " .. (ok and #lit or ("couldn't look, " .. tostring(lit)))
+        .. ", you fighting: " .. tostring(safe(UnitAffectingCombat("player"))))
+    for _, line in ipairs(ok and lit or {}) do pcall(R.Note, "Tendwell", "  lit: " .. line) end
+end)
 
 local function UpdateAggro(unit)
     local active
