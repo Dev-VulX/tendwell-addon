@@ -4837,8 +4837,8 @@ function UI.BuildSettings()
     y = Option("lostAggro", "Lost aggro warning when you tank",
         "When you're the tank, a warning the moment your target turns to someone else, and who it's on now. You count as the tank when your group role says so, when your name is in Tank on the Home page, or in Bear Form or Defensive Stance.", y)
     local pcy = y
-    y = Option("plateColors", "Color enemy nameplates by who they're on",
-        "In a group, in any form: |cff33e64dgreen|r is on you, |cffff9911orange|r is on you but someone is about to pull it, and |cffff2222pulsing red|r is on someone in your group. Mobs nobody is fighting keep the game's color. It stays off when somebody else is the group's tank and you're not in a tanking form. Press Show me to see all three on nameplates near you.", y)
+    y = Option("plateColors", "Color your target and enemy nameplates by who they're on",
+        "In a group, in any form: |cff33e64dgreen|r is on you, |cffff9911orange|r is on you but someone is about to pull it, and |cffff2222pulsing red|r is on someone in your group. Mobs nobody is fighting keep the game's color. It stays off when somebody else is the group's tank and you're not in a tanking form. The target frame's name strip gets them too. Target an enemy and press Show me to see all three.", y)
     Button("Show me", 100, "TOPLEFT", cur, "TOPLEFT", L + W - 110, pcy):SetScript("OnClick", function() UI.Plates.Preview() end)
     local tn = Text("GameFontHighlightSmall", "Tip: turn on \"Your threat % on the target frame\" on the Blizzard page. The game draws it, so it keeps working in combat even when Tendwell can't read threat.", "TOPLEFT", L + 8, y)
     tn:SetWidth(W - 10)
@@ -5932,6 +5932,8 @@ TendwellInternals = {
 -- When the game hides who a mob is on, the nameplate keeps its normal color.
 -- 2.11.13: works in every form, unless somebody else is the group's tank. And the game's own red aggro flare is put away on
 -- nameplates we color: for anyone it doesn't count as a tank, that flare goes red when the mob is on YOU, the opposite of ours.
+-- 2.11.14: the target frame too. The game's glow there (and the box with your threat %) goes red when the mob is on YOU, so while
+-- ours is on, theirs is see-through and the name strip, glow and box get our colors. Works with enemy nameplates turned off.
 -- Debugging: UI.Plates.Report(), in "Test all" and the Debug report. It ends with the last color changes and the form you were in.
 ---------------------------------------------------------------------------
 (function()     -- its own function: this file is at the game's limit of 200 local names
@@ -6039,6 +6041,67 @@ TendwellInternals = {
         if what == "mate" then t.flash:Show(); t.anim:Play() else t.anim:Stop(); t.flash:Hide() end
     end
 
+    -- The target frame: name strip, glow and threat % box. Ours lie on top of (or under) the game's; nothing of the game's is recolored.
+    local tf, tfWhat
+    local function TargetParts()
+        if tf then return tf end
+        local F = TargetFrame
+        local content, box = F and F.TargetFrameContent, F and F.TargetFrameContainer
+        local main = content and content.TargetFrameContentMain
+        local strip = main and main.ReputationColor
+        if not strip then return end
+        local t = { game = {}, ours = {} }
+        local function Copy(parent, over, layer, sub, art)
+            local x = parent:CreateTexture(nil, layer, nil, sub)
+            x:SetAllPoints(over)
+            local atlas = not art and over.GetAtlas and safe(over:GetAtlas())
+            if atlas then x:SetAtlas(atlas) else x:SetTexture(art or "Interface\\TargetingFrame\\UI-StatusBar") end
+            x:Hide()
+            t.ours[#t.ours + 1] = x
+            return x
+        end
+        Copy(main, strip, "BACKGROUND", 2)
+        t.flash = Copy(main, strip, "BACKGROUND", 3)                    -- the pulse
+        t.ours[#t.ours] = nil
+        t.flash:SetBlendMode("ADD"); t.flash:SetVertexColor(1, 0.85, 0.6); t.flash:SetAlpha(0)
+        t.anim = t.flash:CreateAnimationGroup()
+        t.anim:SetLooping("BOUNCE")
+        local a = t.anim:CreateAnimation("Alpha")
+        a:SetFromAlpha(0); a:SetToAlpha(0.7); a:SetDuration(0.35)
+        local glow = box and box.Flash
+        if glow then t.glow = Copy(box, glow, "ARTWORK", 1); t.game[#t.game + 1] = glow end
+        local num = content.TargetFrameContentContextual and content.TargetFrameContentContextual.NumericalThreat
+        if num and num.bg then Copy(num, num.bg, "BACKGROUND", -1, "Interface\\TargetingFrame\\UI-StatusBar"); t.game[#t.game + 1] = num.bg end
+        tf = t
+        return t
+    end
+    local function TargetOff()
+        state.target = nil
+        if not tfWhat then return end
+        tfWhat = nil
+        tf.anim:Stop(); tf.flash:Hide()
+        for _, x in ipairs(tf.ours) do x:Hide() end
+        for _, x in ipairs(tf.game) do x:SetAlpha(1) end
+    end
+    P.TargetOff = TargetOff
+    local function PaintTarget(what)
+        local t = TargetParts()
+        if not t then P.seen.noframe = (P.seen.noframe or 0) + 1 return end
+        state.target = what
+        for _, x in ipairs(t.game) do x:SetAlpha(0) end
+        if t.glow and t.game[1].GetAtlas then                           -- elites and bosses have their own shape of glow
+            local atlas = safe(t.game[1]:GetAtlas())
+            if atlas and atlas ~= t.atlas then t.atlas = atlas; t.glow:SetAtlas(atlas) end
+        end
+        if tfWhat == what then return end
+        tfWhat = what
+        P.seen.target = (P.seen.target or 0) + 1
+        if not previewUntil then Note("target", what) end
+        local c = COLOR[what]
+        for _, x in ipairs(t.ours) do x:SetVertexColor(c[1], c[2], c[3]); x:Show() end
+        if what == "mate" then t.flash:Show(); t.anim:Play() else t.anim:Stop(); t.flash:Hide() end
+    end
+
     local function ReadMates()
         wipe(mates)
         otherTank = false
@@ -6087,10 +6150,10 @@ TendwellInternals = {
     function P.Tick()
         local preview = previewUntil and GetTime() < previewUntil
         if not preview then
-            if previewUntil then previewUntil = nil; P.Clear() end
+            if previewUntil then previewUntil = nil; P.Clear(); TargetOff() end
         end
         local raid = not preview and ReadMates()
-        if not preview and not P.Active() then if next(shown) then P.Clear() end return end
+        if not preview and not P.Active() then if next(shown) then P.Clear() end TargetOff() return end
         local n = 0
         for i = 1, 40 do
             local u, what = "nameplate" .. i, nil
@@ -6104,20 +6167,27 @@ TendwellInternals = {
             end
             if what then Paint(u, what) elseif shown[u] then Off(u) end
         end
+        if not preview then P.seen.most = math.max(P.seen.most or 0, C_NamePlate and C_NamePlate.GetNamePlates and #C_NamePlate.GetNamePlates() or 0) end
+        local what
+        if safe(UnitExists("target")) and safe(UnitCanAttack("player", "target")) and not safe(UnitIsDeadOrGhost("target")) then
+            if preview then n = n + 1; what = ({ "me", "close", "mate" })[math.floor((previewUntil - GetTime()) / 2) % 3 + 1]
+            else what = P.Who("target", raid) end
+        end
+        if what then PaintTarget(what) else TargetOff() end
         return n
     end
 
     -- The Show me button: every enemy nameplate near you goes through the three colors.
     function P.Preview()
         local on = GetCVarBool and GetCVarBool("nameplateShowEnemies")
-        if on == false then Print("enemy nameplates are off. Press V to turn them on, then try again.") return end
+        if on == false and not safe(UnitExists("target")) then Print("enemy nameplates are off. Press V to turn them on, or target an enemy, then try again.") return end
         if safe(UnitAffectingCombat("player")) then Print("finish this fight first, then press Show me.") return end
         previewUntil = GetTime() + 12
         if (P.Tick() or 0) == 0 then
             previewUntil = nil
-            Print("no enemy nameplates near you. Stand near something you can attack and press Show me again.")
+            Print("nothing to show it on. Target something you can attack and press Show me again.")
         else
-            Print("showing the nameplate colors for 12 seconds. Close this window to see them.")
+            Print("showing the colors for 12 seconds. Close this window to see them.")
         end
     end
 
@@ -6134,6 +6204,7 @@ TendwellInternals = {
         return (db.plateColors and "on" or "off") .. ", you count as the tank: " .. tostring(SelfTanking()) .. ", enemy nameplates setting: "
             .. tostring(GetCVarBool and GetCVarBool("nameplateShowEnemies")) .. ", near you: " .. plates .. " (" .. bars .. " can be colored)"
             .. "; since login: green " .. s.me .. ", orange " .. s.close .. ", red " .. s.mate .. ", hidden by the game " .. s.hidden .. ", no bar found " .. s.nobar
+            .. ", target frame colored " .. (s.target or 0) .. " times (parts missing " .. (s.noframe or 0) .. "), most nameplates the game had up " .. (s.most or 0)
             .. ", game flares put away " .. (s.flare or 0) .. "; last changes: " .. (#recent > 0 and table.concat(recent, ", ") or "none"), bars == plates
     end
 
@@ -6141,17 +6212,17 @@ TendwellInternals = {
     pcall(ev.RegisterEvent, ev, "PLAYER_LOGIN")
     pcall(ev.RegisterEvent, ev, "NAME_PLATE_UNIT_REMOVED")
     pcall(ev.RegisterEvent, ev, "PLAYER_REGEN_ENABLED")
+    pcall(ev.RegisterEvent, ev, "PLAYER_TARGET_CHANGED")
     ev:SetScript("OnEvent", function(_, event, unit)
         if event == "PLAYER_LOGIN" then C_Timer.NewTicker(0.2, function() try(P.Tick) end)
         elseif event == "NAME_PLATE_UNIT_REMOVED" then
             unit = safe(unit)
             if unit and shown[unit] then try(Off, unit) end             -- the next mob to use this nameplate starts clean
         elseif event == "PLAYER_REGEN_ENABLED" then
-            local s = P.seen
-            if db and s.me + s.close + s.mate + s.hidden + s.nobar > 0 then
-                db.plateLog = date("%m-%d %H:%M") .. ": " .. P.Report()  -- the last fight's answer, saved for debugging
-            end
-            try(P.Clear)
+            -- saved after every group fight, even when nothing was colored: that's an answer too
+            if db and InGroup() then db.plateLog = date("%m-%d %H:%M") .. ": " .. P.Report() end
+            try(P.Clear); try(TargetOff)
+        elseif event == "PLAYER_TARGET_CHANGED" then try(P.Tick)        -- a new target never wears the last one's color
         end
     end)
 end)()
