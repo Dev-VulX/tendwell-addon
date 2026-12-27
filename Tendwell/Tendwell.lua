@@ -317,7 +317,7 @@ local DEFAULTS = {
     -- 2.11 druids: the bear coach (BearCoach.lua)
     bearCoach = true,       -- Lacerate and Roar lights, and a score after each bear fight
     bearTips = true,        -- words on the screen after a fight with the one thing to do better (nothing after a good fight)
-    bearBoom = true,        -- and a boom with them
+    bearBoom = true,        -- and a horn with them (it was a boom before 2.11.7)
 }
 
 local SOUNDS = {
@@ -4814,7 +4814,7 @@ function UI.BuildSettings()
     Button("Show me", 130, "TOPLEFT", cur, "TOPLEFT", L + W - 140, py2):SetScript("OnClick", function()
         if TendwellBear and TendwellBear.Pop then TendwellBear.Pop("Drag these words wherever you like", true) end
     end)
-    y = Option("bearBoom", "Play a boom with it", nil, y)
+    y = Option("bearBoom", "Play a horn with it", nil, y)
 
     y = Section("Priest", y - 8)
     y = Option("weakenedSoul", "Weakened Soul on portraits",

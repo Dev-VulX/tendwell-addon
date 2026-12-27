@@ -8,6 +8,8 @@
 -- 2.11.5: Swipe comes first when there's more than one enemy. Lacerate's light waits until you've Swiped twice since the last one
 -- joined, and stays off while there are three or more. The tip and score count Swipe on two enemies as doing it right.
 --
+-- 2.11.7: the boom is now an ugly horn (Media\Horn.ogg). The saved setting is still called bearBoom, so on or off carries over.
+--
 -- What the game allows (WoW Forever 1.60.1): the combat log is closed to add-ons and debuffs are hidden in a fight, but
 -- your own casts can be read. So stacks and Roar time are counted from what you press; a Lacerate that misses still counts.
 -- Damage taken comes from the game's own meter after the fight, when it's readable.
@@ -183,7 +185,7 @@ function B.Tip(r)
 end
 
 ---------------------------------------------------------------------------
--- The words on the screen: one thing to do better, with a boom. No box, and the mouse goes straight through. They fade by themselves,
+-- The words on the screen: one thing to do better, with a horn. No box, and the mouse goes straight through. They fade by themselves,
 -- never show in a fight, and go away when one starts. "Show me" in the settings makes them draggable until they fade.
 ---------------------------------------------------------------------------
 local HOLD, FADE = 5, 1
@@ -216,13 +218,13 @@ local function BuildPop()
     B.pop = f
     return f
 end
--- Our own boom. A new sound file only loads after the game restarts, so until then one of the game's own warnings stands in.
-function B.Boom()
+-- Our own horn. A new sound file only loads after the game restarts, so until then one of the game's own warnings stands in.
+function B.Horn()
     if not db().bearBoom then return "off" end
-    local ok, plays = pcall(PlaySoundFile, "Interface\\AddOns\\Tendwell\\Media\\Boom.ogg", "Master")
-    if ok and plays then return "boom" end
+    local ok, plays = pcall(PlaySoundFile, "Interface\\AddOns\\Tendwell\\Media\\Horn.ogg", "Master")
+    if ok and plays then return "horn" end
     pcall(PlaySound, 12197, "Master")
-    return "stand-in (restart the game for the boom)"
+    return "stand-in (restart the game for the horn)"
 end
 function B.Pop(text, testing)
     B.waiting = nil
@@ -233,7 +235,7 @@ function B.Pop(text, testing)
     f:SetHeight(math.max(40, math.ceil(f.text:GetStringHeight() or 30) + 8))
     f.left = (testing and 10 or HOLD) + FADE
     f:SetAlpha(1); f:Show()
-    B.Log("on screen: " .. text .. " Sound: " .. B.Boom())
+    B.Log("on screen: " .. text .. " Sound: " .. B.Horn())
 end
 function B.HidePop() if B.pop then B.pop.moving = nil; B.pop:Hide() end end
 -- After a fight that counted. A good one shows nothing.
