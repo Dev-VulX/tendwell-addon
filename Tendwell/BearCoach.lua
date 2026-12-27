@@ -16,6 +16,10 @@
 -- nobody was in combat, so groups went unnoticed.
 -- 2.11.11: one exception: a Roar on the same lone enemy while yours still has more than 5 seconds left is mentioned after the fight.
 -- With adds, a new target, or when the game hides how many enemies there are, it's never mentioned. The score doesn't change either way.
+-- 2.11.16: that warning never came, for two reasons: enemies were only counted from nameplates (his were off, so the count was always
+-- hidden and hidden meant quiet), and fights under 12 seconds were skipped. Now only enemies your group is fighting are counted, from
+-- nameplates or else from who you and your group have targeted; it comes after a fight of any length, and before any other tip.
+-- With two or more enemies it still never comes. A Roar that missed can't be told from one that landed. Every repeat is in the log with the reason.
 -- Threat watch (groups only): a small list during the fight of who has a mob that should be yours and who's close to pulling one,
 -- and afterwards how much you held, who pulled off you and how fast you got it back.
 --
@@ -120,8 +124,14 @@ function B.OnCast(id)
         if fight then fight.best = math.max(fight.best, stacks) end
     elseif key == "roar" then
         if fight then
-            local f = B.Foes()
-            if f == 1 and fight.foes <= 1 and sameMob and B.RoarLeft() > 5 then fight.extra = (fight.extra or 0) + 1 end
+            local f, from = B.RoarFoes()
+            local left = B.RoarLeft()
+            if left > 5 then
+                local why = not sameMob and "new target" or not f and "enemies hidden" or f > 1 and "more than one enemy" or (fight.roarFoes or 1) > 1 and "a pack at the last one" or nil
+                if not why then fight.extra = (fight.extra or 0) + 1 end
+                B.Log("Roar again with " .. math.floor(left + 0.5) .. "s left, enemies " .. tostring(f or "hidden") .. " (" .. from .. "): " .. (why and "fine, " .. why or "counted"))
+            end
+            fight.roarFoes = f
             sameMob = true
         end
         roarAt = now
@@ -208,6 +218,35 @@ local function ReadMates()
             if safe(UnitExists(pet)) then mates[#mates + 1] = { unit = pet, name = name .. "'s pet", class = safe(class) } end
         end
     end
+end
+
+-- How many enemies you or your group are fighting, for Roar. Somebody else's fight nearby doesn't count. nil when the game won't say.
+local function OnList(who, mob) local v = UnitThreatSituation(who, mob); return isSecret(v) or v ~= nil end
+function B.RoarFoes()
+    local function Ours(u)
+        if not (safe(UnitExists(u)) and safe(UnitCanAttack("player", u))) or safe(UnitIsDeadOrGhost(u)) then return false end
+        if OnList("player", u) then return true end              -- a hidden answer still means it's on the list
+        for _, m in ipairs(mates) do if OnList(m.unit, u) then return true end end
+        return false
+    end
+    local n = 0
+    for i = 1, 40 do if Ours("nameplate" .. i) then n = n + 1 end end
+    if n > 0 then return n, "nameplates" end
+    if #mates == 0 then return nil, "alone, no nameplates" end                       -- nobody else's target to go by, so better quiet than wrong
+    local ids = {}
+    local look = { "target", "focus", "pettarget" }
+    for _, m in ipairs(mates) do look[#look + 1] = m.unit .. "target" end
+    for _, u in ipairs(look) do
+        if Ours(u) then
+            local id = safe(UnitGUID(u))
+            if not id then
+                if u ~= "target" and not safe(UnitIsUnit(u, "target")) then return nil, "targets, can't compare" end
+                id = "target"
+            end
+            if not ids[id] then ids[id] = true; n = n + 1 end
+        end
+    end
+    return n > 0 and n or nil, "targets"
 end
 
 local function NewWatch() return { mobs = {}, mine = 0, off = 0, lost = 0, back = 0, backs = 0, who = {}, secs = 0, read = false } end
@@ -409,8 +448,13 @@ end
 
 -- The one thing to work on: the full tip for the window, then a short one for the screen.
 local NICE = "Nice work. Lacerate, Roar and your pace all looked good."
+function B.RoarTip(extra)
+    return "You used Demoralizing Roar " .. (extra + 1) .. " times on the same enemy while it was still up. It lasts 30 seconds, so on a single target spend that rage on Lacerate or Maul.",
+        "Demoralizing Roar " .. (extra + 1) .. " times on one mob. Once is enough, it lasts 30 seconds"
+end
 function B.Tip(r)
     if not r then return "Fight something in Bear Form and your first tip shows up here." end
+    if (r.extra or 0) >= 1 then return B.RoarTip(r.extra) end
     local t = r.threat
     if t and (t.lost >= 2 or t.held < 80) then
         local name, n = Worst(t.who)
@@ -427,7 +471,6 @@ function B.Tip(r)
         return "Lacerate got to " .. r.lac .. " of 5. On a single enemy, keep pressing it until it's at 5, then Swipe or Maul with what's left.",
             "Lacerate only got to " .. r.lac .. ". Stack it to 5"
     end
-    if (r.extra or 0) >= 1 then return "You used Demoralizing Roar again on the same enemy while it was still up. It lasts 30 seconds, so on a single target spend that rage on Lacerate or Maul.", "One Roar is enough on a single target. It lasts 30 seconds" end
     if r.roar < 60 then return "Demoralizing Roar was up " .. r.roar .. "% of the fight. Use it once at the pull, then again when its light comes on. You take less damage while it's up.", "Keep Demoralizing Roar up. It was only up " .. r.roar .. "%" end
     if r.pack and r.swipe < 10 then return "That was a pack. Swipe hits three at once, so lean on it more when there are three or more.", "Swipe more on big packs" end
     if r.ff == 0 and r.pulls then return "Faerie Fire is free in Bear Form and builds threat. Use it on the pull.", "Open with Faerie Fire. It's free" end
@@ -545,6 +588,11 @@ function B.Stop()
     if not f then return end
     local threat = SumUp()
     if f.ticks < SHORT or f.bear < f.ticks * 0.7 then                -- too short, or mostly not a bear
+        if (f.extra or 0) >= 1 and db().bearTips then                -- a wasted Roar is worth saying after any fight
+            local _, short = B.RoarTip(f.extra)
+            if InCombatLockdown() then B.waiting = short else B.Pop(short) end
+            return
+        end
         if B.waiting and db().bearTips then B.Pop(B.waiting) end     -- the tip from the fight before this one
         return
     end

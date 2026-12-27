@@ -6106,9 +6106,10 @@ TendwellInternals = {
         if safe(red) and safe(green) and safe(blue) then uf.name:SetVertexColor(red, green, blue) end
     end
     -- Is anybody in the group on its list? An answer the game hides still means yes.
+    local function OnList(who, mob) local v = UnitThreatSituation(who, mob); return isSecret(v) or v ~= nil end
     local function Fought(unit)
-        if UnitThreatSituation("player", unit) ~= nil then return true end
-        for _, m in ipairs(mates) do if UnitThreatSituation(m.unit, unit) ~= nil then return true end end
+        if OnList("player", unit) then return true end
+        for _, m in ipairs(mates) do if OnList(m.unit, unit) then return true end end
         return false
     end
     -- You, or somebody in the group close enough to see.
