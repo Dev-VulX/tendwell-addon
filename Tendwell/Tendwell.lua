@@ -284,6 +284,8 @@ local DEFAULTS = {
     threatWarn = true,    -- warn before you pull a mob off the tank (healing pulls threat too)
     threatWarnPct = 80,   -- ...at this much of the tank's threat
     lostAggro = true,     -- when you tank: warn when your target turns away from you
+    healColors = true,    -- healing in a group: party names and portraits go orange, then red, as they pick up threat (2.13.0)
+    orangeSound = true,   -- a soft chime when somebody or something goes orange (2.13.0)
     plateColors = true,   -- in a group: color enemy nameplates by who the mob is on (2.11.12)
     potionButtons = true, -- on-screen mana and healing potion buttons
     -- 2.6 class extras
@@ -321,6 +323,9 @@ local DEFAULTS = {
     bearTips = true,        -- words on the screen after a fight with the one thing to do better (nothing after a good fight)
     bearBoom = true,        -- and a horn with them (it was a boom before 2.11.7)
     bearThreat = true,      -- in a group: who has your mobs and who's close, during the fight
+    -- 2.13 damage coach for the other classes and Cat Form (DamageCoach.lua)
+    damageCoach = true,     -- lights for what to keep up, and your last fight next to your own average
+    damageTips = false,     -- one tip in your chat after a fight, at most every 3 minutes
 }
 
 local SOUNDS = {
@@ -1549,10 +1554,23 @@ local function UpdateAggro(unit)
                 end
             elseif on then
                 if ov.aggro.hiddenBar then ov.aggro.hiddenBar:Hide() end
+                ov.aggro.tex:SetVertexColor(1, 0, 0)
                 ov.aggro.tex:SetAlpha(1)
                 ShowAnim(ov.aggro)
-            else
+            elseif not (active and UI.Plates and UI.Plates.heal[unit] == "close") then
                 HideAnim(ov.aggro)
+            end
+        end
+    end
+
+    -- 2.13.0, healing: close to pulling a mob, so the same ring in orange (worked out in UI.Plates)
+    if active and not on and not hidden and UI.Plates and UI.Plates.heal[unit] == "close" then
+        for _, ov in ipairs(OverlaysForUnit(unit)) do
+            if ov.aggro and not ov.aggro.testing then
+                if ov.aggro.hiddenBar then ov.aggro.hiddenBar:Hide() end
+                ov.aggro.tex:SetVertexColor(1, 0.58, 0.05)
+                ov.aggro.tex:SetAlpha(1)
+                ShowAnim(ov.aggro)
             end
         end
     end
@@ -3110,7 +3128,7 @@ function UI.BuildPotions()
                 GameTooltip:AddLine("None in your bags", 1, 0.3, 0.3)
             end
             local key = PotionKey(kind)
-            GameTooltip:AddLine(key and ("Click, or press " .. key) or "Click it, or give it a key: Key Bindings > AddOns > Tendwell", 0.6, 0.6, 0.6, true)
+            GameTooltip:AddLine(key and ("Click, or press " .. key) or "Click it, or give it a key: Options > Keybindings > Tendwell", 0.6, 0.6, 0.6, true)
             GameTooltip:AddLine("Shift-drag to move", 0.6, 0.6, 0.6)
             GameTooltip:Show()
         end)
@@ -3459,7 +3477,7 @@ local function AddButton(bar, id, name, spell, title, setting)
         if self.note then GameTooltip:AddLine(self.note, 0.4, 1, 0.5, true) end
         local key = GetBindingKey and GetBindingKey("CLICK " .. name .. ":LeftButton")
         GameTooltip:AddLine(key and ("Click, or press " .. ((GetBindingText and GetBindingText(key, true)) or key))
-            or "Click it, or give it a key: Key Bindings > AddOns > Tendwell", 0.6, 0.6, 0.6, true)
+            or "Click it, or give it a key: Options > Keybindings > Tendwell", 0.6, 0.6, 0.6, true)
         GameTooltip:AddLine(self.racial and "Shift-drag to move." or "The target is picked before each fight. Shift-drag to move.", 0.6, 0.6, 0.6, true)
         GameTooltip:Show()
     end)
@@ -3503,6 +3521,11 @@ function CH.BuildBar()
         AddButton(bar, "fearward", "TendwellFearWardButton", "Fear Ward", "Fear Ward", "fearWardButton")
     elseif cls == "WARLOCK" then
         CH.BuildWarlock(bar)
+    end
+    for _, p in ipairs(TendwellDamage and TendwellDamage.PLAN and TendwellDamage.PLAN[cls] or {}) do
+        local s = AddLight(bar, "dmg" .. p[1], p[2], p[6] or p[2],
+            "Lights up in a fight when yours is gone or about to be. Click for the damage coach." .. (p[5] and "" or " It's counted from your own casts, so one that misses still counts."), "damageCoach")
+        s.knows = function() for _, n in ipairs(p[3]) do if KnowsSpell(n) then return true end end return false end
     end
     CH.BuildRacials(bar)
     bar:Hide()
@@ -4241,6 +4264,7 @@ function CH.Fast()
             CH.maul.queued:SetShown(queued == true or testing)
         end
         if TendwellBear and TendwellBear.Lights then TendwellBear.Lights(testing) end
+        if TendwellDamage and TendwellDamage.Lights then TendwellDamage.Lights(testing) end
         if CH.cc and CH.cc:IsShown() then
             local on = testing
             if not on and C_UnitAuras and C_UnitAuras.GetPlayerAuraBySpellID then
@@ -4784,7 +4808,7 @@ function UI.BuildSettings()
         { "1", "Put your heals and cures on mouse clicks", "Click Casting", function() UI.OpenClickCasting() end },
         { "2", "Pick a key for the buff button", "Key Bindings", function()
             if SettingsPanel and SettingsPanel.keybindingsCategory then OpenCat(SettingsPanel.keybindingsCategory) end
-            Print("look under AddOns > Tendwell > Cast next missing buff") end },
+            Print("look under Tendwell > Cast next missing buff") end },
         { "3", "Check who gets which buff", "Buffs page", function() OpenCat(UI.buffCategory) end },
         { "4", "See it all in action", "Run the test", function() RunTest() end },
         { "5", "See what the game lets Tendwell read", "What it sees", function() UI.ShowProbe() end },
@@ -4804,7 +4828,7 @@ function UI.BuildSettings()
         "|cffffd100The buff button|r (or your key) casts whatever is missing next. Out of combat only.",
         "|cffffd100Badges|r on portraits: left-click to fix that person, right-click to change their buff.",
         "|cffffd100Hover a glowing portrait|r to see which of your clicks cures it.",
-        "|cffffd100Cure keys|r (Key Bindings > AddOns > Tendwell) work in combat: cure yourself, or whoever you point at.",
+        "|cffffd100Cure keys|r (Options > Keybindings > Tendwell) work in combat: cure yourself, or whoever you point at.",
         "|cffffd100Potion buttons|r always use your best mana or healing item. Give them keys too (Combat page).",
     }) do
         local t = Text("GameFontHighlight", line, "TOPLEFT", L + 8, y)
@@ -4843,7 +4867,7 @@ function UI.BuildSettings()
     y = Option("smartRez", "Smart rez (out of combat)",
         "Left-click a dead party member's portrait to resurrect them. Hover to see which spell it uses.", y)
     y = Option("smartCure", "Smart cure (out of combat)",
-        "Left-click a glowing portrait to cast the right cure on them. Other clicks work as usual. In combat the game locks portrait clicks, so use the two cure keys instead: Cure yourself, and Cure whoever you're pointing at (Key Bindings > AddOns > Tendwell).", y)
+        "Left-click a glowing portrait to cast the right cure on them. Other clicks work as usual. In combat the game locks portrait clicks, so use the two cure keys instead: Cure yourself, and Cure whoever you're pointing at (Options > Keybindings > Tendwell).", y)
 
     y = Section("Health and mana", y - 8)
     local hy = y
@@ -4914,8 +4938,16 @@ function UI.BuildSettings()
         "When you're the tank, a warning the moment your target turns to someone else, and who it's on now. You count as the tank when your group role says so, when your name is in Tank on the Home page, or in Bear Form or Defensive Stance.", y)
     local pcy = y
     y = Option("plateColors", "Show who each mob is on, over its head and on your target",
-        "In a group fight, in any form, the mobs your group is fighting get a health bar and a colored name: |cff33e64dgreen|r is on you, |cffff9911orange|r is on you but someone is about to pull it, and |cffff2222pulsing red|r is on someone in your group. Everybody else keeps their plain name, and it all goes away after the fight. It stays off when somebody else is the group's tank and you're not in a tanking form. Press Show me to see all three.", y)
+        "In a group fight, the mobs your group is fighting get a health bar and a colored name. |cffffd100Tanking:|r |cff33e64dgreen|r is on you, |cffff9911orange|r is on you but someone is about to pull it, |cffff2222pulsing red|r is on someone else. |cffffd100Doing damage:|r |cff33e64dgreen|r is on someone else, |cffff9911orange|r means ease off or switch, |cffff2222pulsing red|r is on you. Everybody else keeps a plain name, and it all goes away after the fight.", y)
     Button("Show me", 100, "TOPLEFT", cur, "TOPLEFT", L + W - 110, pcy):SetScript("OnClick", function() UI.Plates.Preview() end)
+    local hcy = y
+    y = Option("healColors", "Healing: watch the party instead of the mobs",
+        "When you're the healer, a party member's portrait and the name over their head turn |cffff9911orange|r when they're close to pulling a mob off the tank, and |cffff2222pulsing red|r when it's on them. In dungeons and raids the game locks the names, so watch the portraits there. Tendwell has to know who's who: use the group's roles, or type the names under Tank and Healer on the Home page.", y)
+    Button("Show me", 100, "TOPLEFT", cur, "TOPLEFT", L + W - 110, hcy):SetScript("OnClick", function() UI.Plates.Preview(true) end)
+    local osy = y
+    y = Option("orangeSound", "Soft chime when something turns orange",
+        "So you hear it while you're looking somewhere else. At most every 3 seconds.", y)
+    Button("Hear it", 100, "TOPLEFT", cur, "TOPLEFT", L + W - 110, osy):SetScript("OnClick", function() UI.Plates.Chime(true) end)
     local tn = Text("GameFontHighlightSmall", "Tip: turn on \"Your threat % on the target frame\" on the Blizzard page. The game draws it, so it keeps working in combat even when Tendwell can't read threat.", "TOPLEFT", L + 8, y)
     tn:SetWidth(W - 10)
     tn:SetTextColor(0.6, 0.85, 1)
@@ -4927,7 +4959,7 @@ function UI.BuildSettings()
         "Two buttons: one uses your best mana item (mana gem, mana potion, then Demonic Rune), the other your best Healthstone or healing potion. Tendwell picks from your bags by itself. They work in combat. Shift-drag to move them.", y)
     Button("Pick keys", 100, "TOPLEFT", cur, "TOPLEFT", L + W - 110, py):SetScript("OnClick", function()
         if SettingsPanel and SettingsPanel.keybindingsCategory then OpenCat(SettingsPanel.keybindingsCategory) end
-        Print("look under AddOns > Tendwell > Use your best mana potion / healing potion")
+        Print("look under Tendwell > Use your best mana potion / healing potion")
     end)
     local pickText = Text("GameFontHighlight", "", "TOPLEFT", L + 34, y)
     pickText:SetWidth(W - 44)
@@ -4969,7 +5001,15 @@ function UI.BuildSettings()
     PageHeader("Class extras", "Extra help for each class, from the best class add-ons: healing, tanking and damage. Lights and buttons sit on the class bar next to your potion buttons. Shift-drag to move it.")
     local pct = function(v) return v .. "%" end
 
-    y = Section("Druid", -96)
+    y = Section("Damage coach", -96)
+    local dy = y
+    y = Option("damageCoach", "Damage coach",
+        "Warrior, rogue, hunter, mage, shaman, priest, paladin, warlock, and druids in Cat Form. Lights for what's worth keeping up, and after a fight your damage next to your own average. It rests while you're the group's healer.", y)
+    Button("Open damage coach", 140, "TOPLEFT", cur, "TOPLEFT", L + W - 150, dy):SetScript("OnClick", function() if TendwellDamage and TendwellDamage.Toggle then TendwellDamage.Toggle() end end)
+    y = Option("damageTips", "One tip after a fight",
+        "The one thing to work on, in your own chat window. Nobody else sees it. At most every 3 minutes.", y)
+
+    y = Section("Druid", y - 8)
     y = Option("druidMana", "Mana bar in Bear and Cat Form",
         "A thin blue bar under your power bar shows your mana while you're shifted, so you know if you can pop out and heal. Works in combat.", y)
     local iy = y
@@ -5075,7 +5115,7 @@ function UI.BuildSettings()
     kt:SetTextColor(0.6, 0.85, 1)
     Button("Pick keys", 100, "TOPLEFT", cur, "TOPLEFT", L + W - 110, y):SetScript("OnClick", function()
         if SettingsPanel and SettingsPanel.keybindingsCategory then OpenCat(SettingsPanel.keybindingsCategory) end
-        Print("look under AddOns > Tendwell (Druid: Innervate your healer, Priest: Fear Ward the tank, Warlock: Soulstone / Healthstone)")
+        Print("look under Tendwell (Druid: Innervate your healer, Priest: Fear Ward the tank, Warlock: Soulstone / Healthstone)")
     end)
     y = y - 36
     EndPage(classPage, y - 40)
@@ -5532,7 +5572,7 @@ end
 
 ---------------------------------------------------------------------------
 -- Buff button: casts the next missing buff (out of combat). Bind a key to it in
--- Options > Keybindings > AddOns > Tendwell.
+-- Options > Keybindings > Tendwell.
 ---------------------------------------------------------------------------
 function UI.BuildBuffButton()
     if UI.buffButton or InCombatLockdown() then return end
@@ -5875,7 +5915,7 @@ function RunTest()
     for _, ov in pairs(hooked) do
         ov.glow.tex:SetVertexColor(0.2, 0.6, 1)
         ov.glow.testing = true; ShowAnim(ov.glow)
-        if ov.aggro then ov.aggro.tex:SetAlpha(1); ov.aggro.testing = true; ShowAnim(ov.aggro) end
+        if ov.aggro then ov.aggro.tex:SetVertexColor(1, 0, 0); ov.aggro.tex:SetAlpha(1); ov.aggro.testing = true; ShowAnim(ov.aggro) end
         if ov.lowhp then ov.lowhp.tex:SetVertexColor(1, 0, 0, 1); ov.lowhp.testing = true; ShowAnim(ov.lowhp) end
         if ov.mana then ov.mana:SetVertexColor(1, 1, 1, 1); ov.manaTesting = true end
         ov.badge.testing = true
@@ -5997,7 +6037,7 @@ TendwellInternals = {
     UpdateVitals = UpdateVitals, UpdateRange = UpdateRange, CheckBuffs = CheckBuffs, CheckDeaths = CheckDeaths,
     FastTick = FastTick, ReportMana = ReportMana, Probe = Probe, GroupUnits = GroupUnits, NeedsFor = NeedsFor,
     KnownTank = KnownTank, ClickBindings = ClickBindings, KnownCures = KnownCures, ReagentNeeds = ReagentNeeds,
-    RunTest = RunTest, MyClass = MyClass, InGroup = InGroup, InBear = InBear, KnowsSpell = KnowsSpell,
+    RunTest = RunTest, MyClass = MyClass, InGroup = InGroup, InBear = InBear, KnowsSpell = KnowsSpell, IsHealer = IsHealer,
 }
 
 ---------------------------------------------------------------------------
@@ -6014,10 +6054,17 @@ TendwellInternals = {
 -- "only in combat" choice for nameplates doesn't work in Forever, so Tendwell turns enemy nameplates on when a group fight starts
 -- and off after it (never if you had them on yourself), and during the fight everybody else's shows only the plain name.
 -- The setting can't be changed once a fight has locked the interface, so it's done the moment the fight starts.
+-- 2.13.0: what the colors mean follows what you're doing (P.Mode):
+--   tank  as above. Also druids, warriors and paladins in a party where nobody is marked as the tank.
+--   dps   turned around: green = on someone else, orange = you're close to pulling it, pulsing red = on you.
+--   heal  mobs are left alone. Party members instead: orange = close to pulling a mob off the tank, pulsing red = it's on them,
+--         on the names over their heads and on their portraits. The game locks friendly nameplates in dungeons and raids, so
+--         there it's the portraits only. With nobody marked as the tank there's nothing to compare with, so it says so once.
+-- In the code "me" / "close" / "mate" are simply green / orange / pulsing red. A chime (Media\Chime.ogg) goes with orange.
 -- Debugging: UI.Plates.Report(), in "Test all" and the Debug report. It ends with the last color changes and the form you were in.
 ---------------------------------------------------------------------------
 (function()     -- its own function: this file is at the game's limit of 200 local names
-    local P = { seen = { me = 0, close = 0, mate = 0, hidden = 0, nobar = 0 } }
+    local P = { heal = {}, seen = { me = 0, close = 0, mate = 0, hidden = 0, nobar = 0 } }
     UI.Plates = P
     local COLOR = { me = { 0.20, 0.90, 0.30 }, close = { 1, 0.58, 0.05 }, mate = { 1, 0.08, 0.08 } }
     local CLOSE_ON, CLOSE_OFF = 80, 70      -- percent of a pull: orange comes on at the first and goes off below the second
@@ -6054,8 +6101,26 @@ TendwellInternals = {
     end
     local function Note(unit, what)
         local form = GetShapeshiftFormID and safe(GetShapeshiftFormID())
-        recent[#recent + 1] = date("%H:%M:%S") .. " " .. unit:gsub("nameplate", "#") .. " " .. what .. " (form " .. tostring(form or "none") .. ")"
+        recent[#recent + 1] = date("%H:%M:%S") .. " " .. unit:gsub("nameplate", "#") .. " " .. what .. " (" .. tostring(P.mode) .. ", form " .. tostring(form or "none") .. ")"
         if #recent > 12 then table.remove(recent, 1) end
+    end
+
+    -- Orange has a sound. A new sound file only loads after the game restarts, so until then a quiet one of the game's stands in.
+    local chimedAt = -99
+    function P.Chime(asked)
+        if not asked and (previewUntil or not db.orangeSound or not db.sound or GetTime() - chimedAt < 3) then return end
+        chimedAt = GetTime()
+        P.seen.chimes = (P.seen.chimes or 0) + 1
+        local ok, plays = pcall(PlaySoundFile, "Interface\\AddOns\\Tendwell\\Media\\Chime.ogg", "Master")
+        if ok and plays then P.seen.chime = "ours" return end
+        P.seen.chime = "stand-in (restart the game for ours)"
+        pcall(PlaySound, 3081, "Master")
+    end
+    -- Orange coming down from red is good news, so it's quiet. So is your own target when "Ease off" is about to sound anyway.
+    local function MaybeChime(unit, before, what)
+        if what ~= "close" or before == "mate" or P.mode == "heal" then return end
+        if P.mode == "dps" and db.threatWarn and (unit == "target" or safe(UnitIsUnit(unit, "target"))) then return end
+        P.Chime()
     end
 
     local function HealthBar(unit)
@@ -6112,6 +6177,7 @@ TendwellInternals = {
         shown[unit], state[unit] = t, what
         HideFlare(unit)
         if t.what == what then return end
+        MaybeChime(unit, t.what, what)
         t.what = what
         if not previewUntil then Note(unit, what) end
         P.seen[what] = P.seen[what] + 1
@@ -6124,28 +6190,33 @@ TendwellInternals = {
     -- Turning the game's enemy nameplates on for a fight and off again. db.platesByUs is saved, so a /reload mid-fight still tidies up.
     local pulled, soon = false, false       -- a fight is starting this instant; a look at new nameplates is already on its way
     local LINGER = 2                                                    -- seconds they stay after the fight, so back-to-back pulls don't flicker
-    local wantedAt
-    local function PlatesFor(want)
+    local KINDS = { { cvar = "nameplateShowEnemies", flag = "platesByUs" }, { cvar = "nameplateShowFriendlyPlayers", flag = "friendsByUs" } }
+    local function PlatesFor(mobs, friends)
         local now = GetTime()
-        if want then wantedAt = now end
-        if InCombatLockdown() then return end
-        local on = GetCVarBool("nameplateShowEnemies")
-        if want then
-            if on == false then
-                SetCVar("nameplateShowEnemies", "1")
-                db.platesByUs = true
-                P.seen.turnedOn = (P.seen.turnedOn or 0) + 1
-                if GetCVarBool("nameplateShowEnemies") == false then P.seen.refused = (P.seen.refused or 0) + 1 end
+        for i, k in ipairs(KINDS) do
+            local want = (i == 1 and mobs) or (i == 2 and friends) or false
+            if want then k.at = now end
+            if not InCombatLockdown() then
+                local on = GetCVarBool(k.cvar)
+                if want then
+                    if on == false then
+                        SetCVar(k.cvar, "1")
+                        db[k.flag] = true
+                        P.seen.turnedOn = (P.seen.turnedOn or 0) + 1
+                        if GetCVarBool(k.cvar) == false then P.seen.refused = (P.seen.refused or 0) + 1 end
+                    end
+                elseif db[k.flag] and (not k.at or now - k.at > LINGER) then
+                    db[k.flag] = nil
+                    if on then SetCVar(k.cvar, "0") end
+                end
             end
-        elseif db.platesByUs and (not wantedAt or now - wantedAt > LINGER) then
-            db.platesByUs = nil
-            if on then SetCVar("nameplateShowEnemies", "0") end
         end
     end
     P.PlatesFor = PlatesFor
 
     -- Somebody nobody in the group is fighting: everything but the name goes see-through, so it looks like the game's plain name.
     local PIECES = { "HealthBarsContainer", "CastBarsContainer", "AurasFrame", "ClassificationFrame", "PlayerLevelDiffFrame", "selectionHighlight" }
+    local plain = {}                        -- nameplate unit -> the color a friend's name had before ours
     local bare, named = {}, {}              -- nameplate unit -> its frame: only the name showing; name colored by us
     local function PlateFrame(unit)
         local plate = C_NamePlate.GetNamePlateForUnit(unit)
@@ -6169,6 +6240,10 @@ TendwellInternals = {
     local function ColorName(unit, what)
         local uf = PlateFrame(unit)
         if not (uf and uf.name) then return end
+        if not named[unit] and safe(UnitIsPlayer(unit)) and uf.name.GetVertexColor then
+            local red, green, blue = uf.name:GetVertexColor()
+            if safe(red) and safe(green) and safe(blue) then plain[unit] = { red, green, blue } end
+        end
         named[unit] = uf
         local c = COLOR[what]
         if what == "mate" and math.floor(GetTime() * 2.5) % 2 == 1 then uf.name:SetVertexColor(1, 0.7, 0.55)   -- the pulse
@@ -6178,6 +6253,9 @@ TendwellInternals = {
         local uf = named[unit]
         if not uf then return end
         named[unit] = nil
+        local was = plain[unit]
+        plain[unit] = nil
+        if was then uf.name:SetVertexColor(was[1], was[2], was[3]) return end
         local red, green, blue = UnitSelectionColor(unit, true)
         if safe(red) and safe(green) and safe(blue) then uf.name:SetVertexColor(red, green, blue) end
     end
@@ -6255,6 +6333,7 @@ TendwellInternals = {
             if atlas and atlas ~= t.atlas then t.atlas = atlas; t.glow:SetAtlas(atlas) end
         end
         if tfWhat == what then return end
+        if not C_NamePlate.GetNamePlateForUnit("target") then MaybeChime("target", tfWhat, what) end    -- else its nameplate did it
         tfWhat = what
         P.seen.target = (P.seen.target or 0) + 1
         if not previewUntil then Note("target", what) end
@@ -6270,7 +6349,7 @@ TendwellInternals = {
         for i = 1, raid and 40 or 4 do
             local u, pet = (raid and "raid" or "party") .. i, (raid and "raidpet" or "partypet") .. i
             if safe(UnitExists(u)) and not safe(UnitIsUnit(u, "player")) then
-                mates[#mates + 1] = { unit = u, tank = IsTank(u) }
+                mates[#mates + 1] = { unit = u, tank = IsTank(u), person = true }
                 if mates[#mates].tank then otherTank = true end
                 if safe(UnitExists(pet)) then mates[#mates + 1] = { unit = pet } end
             end
@@ -6300,27 +6379,159 @@ TendwellInternals = {
         end
     end
 
-    function P.Active()
-        if not (db and db.plateColors and InGroup() and Fighting()) then tankedAt = nil; return false end
-        local now = GetTime()
-        if SelfTanking() then tankedAt = now end
-        if tankedAt and now - tankedAt <= GRACE then return true end
-        return not otherTank and not (IsInRaid and IsInRaid())          -- nobody else is tanking, so who has it matters in any form
+    -- The same for somebody who isn't tanking, so turned around: on you is the bad one.
+    function P.WhoDps(unit)
+        local mine = UnitThreatSituation("player", unit)
+        if isSecret(mine) then P.seen.hidden = P.seen.hidden + 1; return nil end
+        if mine == nil then                                             -- you haven't touched it: green once somebody has it
+            for _, m in ipairs(mates) do
+                local st = safe(UnitThreatSituation(m.unit, unit))
+                if st and st >= 2 then return "me" end
+            end
+            return nil
+        end
+        if mine >= 2 then return "mate" end
+        if mine == 1 then return "close" end
+        local ok, _, _, pct = pcall(UnitDetailedThreatSituation, "player", unit)
+        pct = ok and safe(pct)
+        local edge = db.threatWarnPct or CLOSE_ON                       -- the same line as the "Ease off" warning
+        if state[unit] == "close" then edge = edge - 10 end
+        return pct and pct >= edge and "close" or "me"
     end
 
+    -- What you're doing in this group: "tank", "dps" or "heal". Call ReadMates first.
+    local CAN_TANK = { DRUID = true, WARRIOR = true, PALADIN = true }
+    function P.Mode(raid)
+        local now = GetTime()
+        local form = GetShapeshiftFormID and safe(GetShapeshiftFormID())
+        local role = safe(UnitGroupRolesAssigned and UnitGroupRolesAssigned("player"))
+        local tanking = (form and TANK_FORMS[form]) or role == "TANK"
+        if not tanking and IsHealer("player") then tankedAt = nil; return "heal" end
+        if tanking or SelfTanking() then tankedAt = now end
+        if tankedAt and now - tankedAt <= GRACE then return "tank" end
+        if not otherTank and not raid and CAN_TANK[MyClass() or ""] then return "tank" end     -- nobody else is, so who has it matters in any form
+        return "dps"
+    end
+
+    -- Healing: how close each party member is to having a mob that should be the tank's.
+    local function SetHeal(unit, what)
+        local before = P.heal[unit]
+        if before == what then return end
+        P.heal[unit] = what
+        if what then P.seen["heal" .. what] = (P.seen["heal" .. what] or 0) + 1 end
+        if previewUntil then return end
+        Note(unit, what == "close" and "orange" or what == "mate" and "red" or "plain")
+        if what == "close" and before ~= "mate" then P.Chime() end
+        try(UpdateAggro, unit)
+    end
+    local function ClearHeal() for unit in pairs(P.heal) do SetHeal(unit, nil) end end
+    local function HealWho(m, tank)
+        if m.tank or not m.person or safe(UnitIsDeadOrGhost(m.unit)) or safe(UnitAffectingCombat(m.unit)) == false then return nil end
+        local st = UnitThreatSituation(m.unit)                          -- their worst, over every mob
+        if isSecret(st) then P.seen.hidden = P.seen.hidden + 1; return nil end
+        if st and st >= 2 then return "mate" end
+        if st == 1 then return "close" end
+        local edge = P.heal[m.unit] == "close" and CLOSE_OFF or CLOSE_ON
+        for _, mob in ipairs({ m.unit .. "target", tank .. "target", "target" }) do
+            local ok, _, _, pct = pcall(UnitDetailedThreatSituation, m.unit, mob)
+            pct = ok and safe(pct)
+            if pct and pct >= edge then return "close" end
+        end
+    end
+    local function Locked()                                             -- the game keeps add-ons off friendly nameplates in here
+        local _, kind = IsInInstance()
+        kind = safe(kind)
+        return kind == "party" or kind == "raid"
+    end
+    P.Locked = Locked
+    local toldNoTank = false
+    local function HealTick(preview)
+        local tank
+        for _, m in ipairs(mates) do if m.tank then tank = tank or m.unit end end
+        if not tank and not preview then
+            ClearHeal()
+            if not toldNoTank then
+                toldNoTank = true
+                Print("you're healing, but I can't tell who the tank is, so nobody will turn orange or red. Set the group's roles, or type the tank's name on Tendwell's Home page.")
+            end
+        end
+        local n = 0
+        for _, m in ipairs(mates) do
+            if preview then
+                if m.person then n = n + 1; SetHeal(m.unit, ({ "close", "mate" })[(n + math.floor((previewUntil - GetTime()) / 2)) % 2 + 1]) end
+            elseif tank then SetHeal(m.unit, HealWho(m, tank)) end
+        end
+        if Locked() then return n end
+        for i = 1, 40 do
+            local u = "nameplate" .. i
+            if safe(UnitExists(u)) and safe(UnitIsPlayer(u)) and safe(UnitCanAttack("player", u)) == false then
+                local what, ours
+                for _, m in ipairs(mates) do
+                    if m.person and safe(UnitIsUnit(u, m.unit)) then ours, what = true, P.heal[m.unit] break end
+                end
+                if what then Paint(u, what); ColorName(u, what)
+                else
+                    if shown[u] then Off(u) end
+                    if named[u] then PlainName(u) end
+                end
+                if not ours then Strip(u) elseif bare[u] then Dress(u) end      -- strangers keep a plain name
+            end
+        end
+        return n
+    end
+    -- Portraits for the Show me button; in a fight UpdateAggro does them.
+    local function PreviewRings(on)
+        for _, m in ipairs(mates) do
+            if m.person then
+                for _, ov in ipairs(OverlaysForUnit(m.unit)) do
+                    local h = ov.aggro
+                    if h and on then
+                        local c = COLOR[P.heal[m.unit] or "close"]
+                        h.testing = true
+                        h.tex:SetVertexColor(c[1], c[2], c[3]); h.tex:SetAlpha(1)
+                        ShowAnim(h)
+                    elseif h and h.testing then
+                        h.testing = nil; h.tex:SetVertexColor(1, 0, 0); HideAnim(h)
+                    end
+                end
+            end
+        end
+    end
+
+    local function AllOff()
+        if next(shown) then P.Clear() end
+        if next(bare) or next(named) then AllPlain() end
+        if next(P.heal) then ClearHeal() end
+        TargetOff()
+    end
+    P.AllOff = AllOff
+
+    local previewHeal = false
     function P.Tick()
         if not db then return 0 end
         local preview = previewUntil and GetTime() < previewUntil
-        if previewUntil and not preview then previewUntil = nil; P.Clear(); AllPlain(); TargetOff() end
-        local raid = not preview and db and InGroup() and ReadMates()
-        local active = preview or P.Active()
-        PlatesFor(active and true or false)
-        if not active then
-            if next(shown) then P.Clear() end
-            if next(bare) or next(named) then AllPlain() end
-            TargetOff()
-            return 0
+        if previewUntil and not preview then
+            if previewHeal then PreviewRings(false) end
+            AllOff(); previewUntil, previewHeal = nil, false
         end
+        local group = InGroup()
+        if not group then toldNoTank = false end
+        local raid = (not preview or previewHeal) and group and ReadMates()
+        local mode
+        if preview then mode = previewHeal and "heal" or "tank"
+        elseif group and Fighting() then
+            mode = P.Mode(raid)
+            if not (mode == "heal" and db.healColors or mode ~= "heal" and db.plateColors) then mode = nil end
+        else tankedAt = nil end
+        if mode ~= P.mode then AllOff(); P.mode = mode end              -- a color never stays on with its old meaning
+        PlatesFor(mode ~= nil and mode ~= "heal", mode == "heal" and not Locked())
+        if not mode then AllOff() return 0 end
+        if mode == "heal" then
+            local n = HealTick(preview)
+            if preview then PreviewRings(true) end
+            return n
+        end
+        local Who = mode == "dps" and P.WhoDps or P.Who
         local n = 0
         for i = 1, 40 do
             local u, what, fought = "nameplate" .. i, nil, false
@@ -6330,7 +6541,7 @@ TendwellInternals = {
                     n = n + 1
                     what = ({ "me", "close", "mate" })[(n + math.floor((previewUntil - GetTime()) / 2)) % 3 + 1]
                 else
-                    what = P.Who(u, raid)
+                    what = Who(u, raid)
                 end
                 fought = what ~= nil or Fought(u)
             end
@@ -6345,15 +6556,18 @@ TendwellInternals = {
         local what
         if safe(UnitExists("target")) and safe(UnitCanAttack("player", "target")) and not safe(UnitIsDeadOrGhost("target")) then
             if preview then n = n + 1; what = ({ "me", "close", "mate" })[math.floor((previewUntil - GetTime()) / 2) % 3 + 1]
-            else what = P.Who("target", raid) end
+            else what = Who("target", raid) end
         end
         if what then PaintTarget(what) else TargetOff() end
         return n
     end
 
     -- The Show me button: every enemy nameplate near you goes through the three colors.
-    function P.Preview()
+    function P.Preview(healing)
         if InCombatLockdown() or safe(UnitAffectingCombat("player")) then Print("finish this fight first, then press Show me.") return end
+        if healing and not InGroup() then Print("this one colors your party, so join a group and press Show me again.") return end
+        if previewUntil then previewUntil = 0; P.Tick() end             -- the other one is still going: put it away first
+        previewHeal = healing and true or false
         previewUntil = GetTime() + 12
         P.Tick()                                                        -- turns enemy nameplates on if they're off; they need a moment to appear
         C_Timer.After(0.6, function()
@@ -6376,7 +6590,10 @@ TendwellInternals = {
             end
         end
         local s = P.seen
-        return (db.plateColors and "on" or "off") .. ", you count as the tank: " .. tostring(SelfTanking()) .. ", enemy nameplates setting: "
+        return (db.plateColors and "on" or "off") .. ", healing " .. (db.healColors and "on" or "off") .. ", you'd be playing as: "
+            .. tostring(P.Mode(IsInRaid and IsInRaid())) .. " (role " .. tostring(safe(UnitGroupRolesAssigned and UnitGroupRolesAssigned("player")) or "none") .. ", somebody else tanks: " .. tostring(otherTank)
+            .. "), names locked here: " .. tostring(Locked()) .. ", friends' nameplates setting: " .. tostring(GetCVarBool("nameplateShowFriendlyPlayers"))
+            .. ", party orange " .. (s.healclose or 0) .. " red " .. (s.healmate or 0) .. ", chimes " .. (s.chimes or 0) .. " " .. (s.chime or "") .. ", you count as the tank: " .. tostring(SelfTanking()) .. ", enemy nameplates setting: "
             .. tostring(GetCVarBool and GetCVarBool("nameplateShowEnemies")) .. ", near you: " .. plates .. " (" .. bars .. " can be colored)"
             .. "; since login: green " .. s.me .. ", orange " .. s.close .. ", red " .. s.mate .. ", hidden by the game " .. s.hidden .. ", no bar found " .. s.nobar
             .. ", target frame colored " .. (s.target or 0) .. " times (parts missing " .. (s.noframe or 0) .. "), most nameplates the game had up " .. (s.most or 0)
@@ -6396,7 +6613,7 @@ TendwellInternals = {
         elseif event == "NAME_PLATE_UNIT_REMOVED" then
             unit = safe(unit)
             if unit and shown[unit] then try(Off, unit) end             -- the next mob to use this nameplate starts clean
-            if unit then named[unit] = nil; try(Dress, unit) end
+            if unit then named[unit], plain[unit] = nil, nil; try(Dress, unit) end
         elseif event == "NAME_PLATE_UNIT_ADDED" or event == "PLAYER_REGEN_DISABLED" then
             -- a fight starting: this is the last moment the nameplate setting can be changed. A new nameplate: dressed right away, all in one go.
             if event == "PLAYER_REGEN_DISABLED" then pulled = true; try(P.Tick); pulled = false

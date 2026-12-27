@@ -20,6 +20,7 @@ Ideas from the best class add-ons, rebuilt to keep working in a fight. Lights an
   - **Frenzied Regeneration prompt:** in Bear Form, lit when your health is low.
   - **Bear coach:** lights for Lacerate stacks and Demoralizing Roar during the fight, then a score and how you compare with your average and with other bears. If there was something you could have done better, it shows in big letters on your screen, with an ugly horn, and fades by itself; a good fight shows nothing.
   - **Threat watch:** in a group, a small list during the fight of who has a mob that should be yours and who's close to pulling one; afterwards, how well you held them and who pulls off you.
+  - **Damage coach** (warrior, rogue, hunter, mage, shaman, priest, paladin, warlock, Cat Form): lights for what's worth keeping up, and your last fight next to your own average.
 - **Priest**
   - **Weakened Soul on portraits:** a small icon with a countdown on anyone who can't be shielded again yet.
   - **Fear Ward button:** casts Fear Ward on the tank. It glows when your ward on them is gone, and has its own key.

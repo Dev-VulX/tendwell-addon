@@ -13,7 +13,7 @@ Or add this repo to WowUp: `https://github.com/Dev-VulX/tendwell-addon`
 - **Curable debuffs:** a pulsing ring on the portrait in the debuff's color (magic, curse, poison, disease). Works in combat.
 - **Cure reminder:** hover a glowing portrait to see which of your clicks removes it.
 - **Smart cure and rez:** out of combat, left-click a glowing portrait to cure it, or a fallen friend to rez them.
-- **Two cure keys that work in combat:** Cure yourself, and Cure whoever you're pointing at (Key Bindings > AddOns > Tendwell).
+- **Two cure keys that work in combat:** Cure yourself, and Cure whoever you're pointing at (Options > Keybindings > Tendwell).
 - **Click reminder:** hover any portrait to see what each of your clicks does; hold Shift, Ctrl or Alt for those sets.
 - **Pets too:** cure glow, low health ring and smart cure on pet portraits.
 - **Five-second rule marker** under your mana bar (druids too, in any form).
@@ -24,7 +24,11 @@ Or add this repo to WowUp: `https://github.com/Dev-VulX/tendwell-addon`
 - **Your heal-over-time icons** with countdown sweeps.
 - **Aggro warnings:** when a mob comes off the tank onto someone else, or onto you when you're healing. In Bear Form or Defensive Stance you count as the tank, so it stays quiet.
 - **Threat warnings:** "Ease off" before your healing pulls a mob off the tank, and, when you tank, a warning the moment your target turns to someone else and who it's on.
-- **Who is it on:** in a group fight, in any form, the mobs your group is fighting get a health bar and a colored name over their heads: green when the mob is on you, orange when someone is about to pull it, and pulsing red when it's on someone in your group. Your target's name strip gets the same colors. Everybody else keeps their plain name, and it all goes away after the fight. It stays off when somebody else is the tank and you're not in a tanking form. They're Blizzard's own nameplates. Turn it off, or press **Show me** to preview it, on the Combat page.
+- **Who is it on:** in a group fight, the mobs your group is fighting get a health bar and a colored name over their heads, and your target's name strip gets the same colors. Everybody else keeps a plain name, and it all goes away after the fight. Press **Show me** on the Combat page to preview it.
+  - **Tanking:** green is on you, orange means someone is about to pull it, pulsing red is on someone else. Druids, warriors and paladins get this too when nobody in the party is marked as the tank.
+  - **Doing damage:** green is on someone else, orange means you're about to pull it, pulsing red is on you.
+  - **Healing:** the mobs are left alone and your party is watched instead. A party member's portrait, and the name over their head, turns orange when they're close to pulling a mob off the tank and pulsing red when it's on them. In dungeons and raids the game locks the names, so there it's the portraits. Needs group roles, or names under Tank and Healer on the Home page.
+  - **A soft chime** when something turns orange.
 - **Potion buttons:** one press uses your best mana item (mana gem, mana potion, then Demonic Rune), another your best Healthstone or healing potion. Tendwell picks from your bags; both work in combat and can have their own keys.
 - **Game combat helpers, switched on for you:** cooldown numbers on your buttons, your heals as floating numbers, and your threat % on the target frame. All drawn by the game, so they work in combat.
 - **Smart buffing out of combat:** one button (or one key) casts whatever is missing next: rez, then missing buffs, then ones about to run out. Every class's buffs are built in with sensible defaults per class.
@@ -48,6 +52,7 @@ Ideas from the best class add-ons, rebuilt to keep working in a fight. Lights an
   - **Rage light and queued Maul:** in Bear Form, lit when your rage is high; a gold line means Maul is queued.
   - **Frenzied Regeneration prompt:** in Bear Form, lit when your health is low.
   - **Bear coach:** lights for Lacerate stacks and Demoralizing Roar during the fight, then a score and how you compare with your average and with other bears. If there was something you could have done better, it shows in big letters on your screen, with an ugly horn, and fades by itself; a good fight shows nothing.
+  - **Damage coach** (warrior, rogue, hunter, mage, shaman, priest, paladin, warlock, Cat Form): lights for what's worth keeping up, and your last fight next to your own average.
 - **Priest**
   - **Weakened Soul on portraits:** a small icon with a countdown on anyone who can't be shielded again yet.
   - **Fear Ward button:** casts Fear Ward on the tank. It glows when your ward on them is gone, and has its own key.
