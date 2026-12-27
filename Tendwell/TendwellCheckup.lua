@@ -60,6 +60,7 @@ local function Report()
   local th = db and db.thanksLog or {}
   out[#out + 1] = "Thanks log (" .. #th .. ")"
   for _, l in ipairs(th) do out[#out + 1] = "  " .. l end
+  if db and db.plateLog then out[#out + 1] = "Nameplate colors, last fight: " .. db.plateLog end
   local bl = db and db.bearLog or {}
   out[#out + 1] = "Bear coach (" .. #bl .. ")"
   for _, l in ipairs(bl) do out[#out + 1] = "  " .. l end
@@ -106,6 +107,12 @@ local function Steps()
   Add("Fast checks (every half second)", function() T.FastTick() end)
   Add("Low mana report", function() T.ReportMana() end)
   Add("Threat warnings", function() if UI.CheckThreat then UI.CheckThreat() end end)
+  Add("Nameplate colors", function()
+    if not (UI.Plates and UI.Plates.Report) then return false, "the nameplate colors didn't load" end
+    local text, ok = UI.Plates.Report()
+    if not ok then return false, text end
+    return text
+  end)
   Add("Aggro ring", function()
     local parts, rings, bars = {}, 0, 0
     for _, ov in pairs(T.hooked) do

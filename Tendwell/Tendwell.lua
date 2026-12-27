@@ -8,6 +8,7 @@
 --   * chat lines, on-screen warnings and a different sound for each kind of alert
 --   * drag an item from your bags onto a portrait to open a trade window
 --   * threat warnings (before you pull, or when you lose aggro as the tank)
+--   * enemy nameplates colored by who the mob is on, while you tank (2.11.12)
 --   * one-press mana and healing potion buttons that pick your best item
 --   * class extras: druid mana in forms, Innervate and bear lights, priest
 --     Weakened Soul and Fear Ward, paladin blessing sharing (2.6)
@@ -283,6 +284,7 @@ local DEFAULTS = {
     threatWarn = true,    -- warn before you pull a mob off the tank (healing pulls threat too)
     threatWarnPct = 80,   -- ...at this much of the tank's threat
     lostAggro = true,     -- when you tank: warn when your target turns away from you
+    plateColors = true,   -- when you tank in a group: color enemy nameplates by who the mob is on (2.11.12)
     potionButtons = true, -- on-screen mana and healing potion buttons
     -- 2.6 class extras
     druidMana = true,       -- druids: your mana under the power bar in Bear and Cat Form
@@ -4834,6 +4836,10 @@ function UI.BuildSettings()
     Stepper("threatWarnPct", 50, 100, 5, function(v) return v .. "%" end, "TOPLEFT", cur, "TOPLEFT", L + W - 130, ty)
     y = Option("lostAggro", "Lost aggro warning when you tank",
         "When you're the tank, a warning the moment your target turns to someone else, and who it's on now. You count as the tank when your group role says so, when your name is in Tank on the Home page, or in Bear Form or Defensive Stance.", y)
+    local pcy = y
+    y = Option("plateColors", "Color enemy nameplates by who they're on",
+        "While you tank in a group: |cff33e64dgreen|r is on you, |cffff9911orange|r is on you but someone is about to pull it, and |cffff2222pulsing red|r is on someone in your group. Mobs nobody is fighting, and ones another tank has, keep the game's color. Press Show me to see all three on nameplates near you.", y)
+    Button("Show me", 100, "TOPLEFT", cur, "TOPLEFT", L + W - 110, pcy):SetScript("OnClick", function() UI.Plates.Preview() end)
     local tn = Text("GameFontHighlightSmall", "Tip: turn on \"Your threat % on the target frame\" on the Blizzard page. The game draws it, so it keeps working in combat even when Tendwell can't read threat.", "TOPLEFT", L + 8, y)
     tn:SetWidth(W - 10)
     tn:SetTextColor(0.6, 0.85, 1)
@@ -5917,3 +5923,194 @@ TendwellInternals = {
     KnownTank = KnownTank, ClickBindings = ClickBindings, KnownCures = KnownCures, ReagentNeeds = ReagentNeeds,
     RunTest = RunTest, MyClass = MyClass, InGroup = InGroup, InBear = InBear, KnowsSpell = KnowsSpell,
 }
+
+---------------------------------------------------------------------------
+-- 2.11.12: enemy nameplates colored by who the mob is on, while you tank in a group.
+--   green = on you, orange = on you but someone is close to pulling it, pulsing red = on someone in your group.
+-- These stay Blizzard's own nameplates: a tint is laid over the filled part of the game's health bar, and nothing
+-- of the game's is changed, so names, cast bars and other nameplate add-ons are left alone.
+-- When the game hides who a mob is on, the nameplate keeps its normal color.
+-- Debugging: UI.Plates.Report(), in "Test all" and the Debug report.
+---------------------------------------------------------------------------
+(function()     -- its own function: this file is at the game's limit of 200 local names
+    local P = { seen = { me = 0, close = 0, mate = 0, hidden = 0, nobar = 0 } }
+    UI.Plates = P
+    local COLOR = { me = { 0.20, 0.90, 0.30 }, close = { 1, 0.58, 0.05 }, mate = { 1, 0.08, 0.08 } }
+    local CLOSE_ON, CLOSE_OFF = 80, 70      -- percent of a pull: orange comes on at the first and goes off below the second
+    local GRACE = 4                         -- seconds the colors stay after you leave Bear Form mid-fight (a potion, a heal)
+    local tints = setmetatable({}, { __mode = "k" })    -- the game's health bar -> our tint
+    local shown, state = {}, {}             -- nameplate unit -> tint, and what it says
+    local mates, tankedAt, previewUntil = {}, nil, nil
+
+    local function HealthBar(unit)
+        local plate = C_NamePlate and C_NamePlate.GetNamePlateForUnit and C_NamePlate.GetNamePlateForUnit(unit)
+        if not plate or (plate.IsForbidden and plate:IsForbidden()) then return end
+        local uf = plate.UnitFrame
+        if not uf or (uf.IsForbidden and uf:IsForbidden()) then return end
+        local bar = uf.healthBar or (uf.HealthBarsContainer and uf.HealthBarsContainer.healthBar)
+        if not bar or (bar.IsForbidden and bar:IsForbidden()) or not bar.GetStatusBarTexture then return end
+        return bar
+    end
+
+    local function Tint(bar)
+        local fill = bar:GetStatusBarTexture()
+        if not fill then return end
+        local t = tints[bar]
+        if not t then
+            t = {}
+            local layer, sub = fill:GetDrawLayer()
+            layer, sub = layer or "ARTWORK", math.min(6, (sub or 0) + 1)
+            t.color = bar:CreateTexture(nil, layer, nil, sub)
+            t.color:SetTexture("Interface\\TargetingFrame\\UI-StatusBar")
+            t.flash = bar:CreateTexture(nil, layer, nil, sub + 1)       -- the pulse on red ones
+            t.flash:SetColorTexture(1, 0.85, 0.6)
+            t.flash:SetBlendMode("ADD")
+            t.flash:SetAlpha(0)
+            t.anim = t.flash:CreateAnimationGroup()
+            t.anim:SetLooping("BOUNCE")
+            local a = t.anim:CreateAnimation("Alpha")
+            a:SetFromAlpha(0); a:SetToAlpha(0.65); a:SetDuration(0.35)
+            t.color:Hide(); t.flash:Hide()
+            tints[bar] = t
+        end
+        if t.fill ~= fill then                                          -- follows the filled part, so it shrinks with their health
+            t.fill = fill
+            for _, x in ipairs({ t.color, t.flash }) do x:ClearAllPoints(); x:SetAllPoints(fill) end
+        end
+        return t
+    end
+
+    local function Off(unit)
+        local t = shown[unit]
+        shown[unit], state[unit] = nil, nil
+        if t then t.anim:Stop(); t.color:Hide(); t.flash:Hide(); t.what = nil end
+    end
+    function P.Clear() for unit in pairs(shown) do Off(unit) end end
+
+    local function Paint(unit, what)
+        local bar = HealthBar(unit)
+        local t = bar and Tint(bar)
+        if not t then P.seen.nobar = P.seen.nobar + 1; Off(unit); return end
+        if shown[unit] and shown[unit] ~= t then Off(unit) end
+        shown[unit], state[unit] = t, what
+        if t.what == what then return end
+        t.what = what
+        P.seen[what] = P.seen[what] + 1
+        local c = COLOR[what]
+        t.color:SetVertexColor(c[1], c[2], c[3])
+        t.color:Show()
+        if what == "mate" then t.flash:Show(); t.anim:Play() else t.anim:Stop(); t.flash:Hide() end
+    end
+
+    local function ReadMates()
+        wipe(mates)
+        local raid = IsInRaid and IsInRaid()
+        for i = 1, raid and 40 or 4 do
+            local u, pet = (raid and "raid" or "party") .. i, (raid and "raidpet" or "partypet") .. i
+            if safe(UnitExists(u)) and not safe(UnitIsUnit(u, "player")) then
+                mates[#mates + 1] = { unit = u, tank = IsTank(u) }
+                if safe(UnitExists(pet)) then mates[#mates + 1] = { unit = pet } end
+            end
+        end
+        if safe(UnitExists("pet")) then mates[#mates + 1] = { unit = "pet" } end
+        return raid
+    end
+
+    -- Who a mob is on: "me", "close", "mate", or nil (nobody, another tank, or the game won't say)
+    function P.Who(unit, raid)
+        local mine = UnitThreatSituation("player", unit)
+        if isSecret(mine) then P.seen.hidden = P.seen.hidden + 1; return nil end
+        if mine == 2 then return "close" end                            -- the game says someone has passed you already
+        if mine == 3 then
+            if raid then return "me" end                                -- 40 people times every mob is too much to ask for the percent
+            local edge = state[unit] == "close" and CLOSE_OFF or CLOSE_ON
+            for _, m in ipairs(mates) do
+                local ok, _, _, pct = pcall(UnitDetailedThreatSituation, m.unit, unit)
+                pct = ok and safe(pct)
+                if pct and pct >= edge then return "close" end
+            end
+            return "me"
+        end
+        for _, m in ipairs(mates) do
+            local st = safe(UnitThreatSituation(m.unit, unit))
+            if st and st >= 2 then return not m.tank and "mate" or nil end
+        end
+    end
+
+    function P.Active()
+        if not (db and db.plateColors and InGroup() and safe(UnitAffectingCombat("player"))) then tankedAt = nil; return false end
+        local now = GetTime()
+        if SelfTanking() then tankedAt = now end
+        return tankedAt ~= nil and now - tankedAt <= GRACE
+    end
+
+    function P.Tick()
+        local preview = previewUntil and GetTime() < previewUntil
+        if not preview then
+            if previewUntil then previewUntil = nil; P.Clear() end
+            if not P.Active() then if next(shown) then P.Clear() end return end
+        end
+        local raid = not preview and ReadMates()
+        local n = 0
+        for i = 1, 40 do
+            local u, what = "nameplate" .. i, nil
+            if safe(UnitExists(u)) and safe(UnitCanAttack("player", u)) and not safe(UnitIsDeadOrGhost(u)) then
+                if preview then
+                    n = n + 1
+                    what = ({ "me", "close", "mate" })[(n + math.floor((previewUntil - GetTime()) / 2)) % 3 + 1]
+                else
+                    what = P.Who(u, raid)
+                end
+            end
+            if what then Paint(u, what) elseif shown[u] then Off(u) end
+        end
+        return n
+    end
+
+    -- The Show me button: every enemy nameplate near you goes through the three colors.
+    function P.Preview()
+        local on = GetCVarBool and GetCVarBool("nameplateShowEnemies")
+        if on == false then Print("enemy nameplates are off. Press V to turn them on, then try again.") return end
+        if safe(UnitAffectingCombat("player")) then Print("finish this fight first, then press Show me.") return end
+        previewUntil = GetTime() + 12
+        if (P.Tick() or 0) == 0 then
+            previewUntil = nil
+            Print("no enemy nameplates near you. Stand near something you can attack and press Show me again.")
+        else
+            Print("showing the nameplate colors for 12 seconds. Close this window to see them.")
+        end
+    end
+
+    function P.Report()
+        local plates, bars = 0, 0
+        for i = 1, 40 do
+            local u = "nameplate" .. i
+            if safe(UnitExists(u)) and safe(UnitCanAttack("player", u)) then
+                plates = plates + 1
+                if HealthBar(u) then bars = bars + 1 end
+            end
+        end
+        local s = P.seen
+        return (db.plateColors and "on" or "off") .. ", you count as the tank: " .. tostring(SelfTanking()) .. ", enemy nameplates setting: "
+            .. tostring(GetCVarBool and GetCVarBool("nameplateShowEnemies")) .. ", near you: " .. plates .. " (" .. bars .. " can be colored)"
+            .. "; since login: green " .. s.me .. ", orange " .. s.close .. ", red " .. s.mate .. ", hidden by the game " .. s.hidden .. ", no bar found " .. s.nobar, bars == plates
+    end
+
+    local ev = CreateFrame("Frame")
+    pcall(ev.RegisterEvent, ev, "PLAYER_LOGIN")
+    pcall(ev.RegisterEvent, ev, "NAME_PLATE_UNIT_REMOVED")
+    pcall(ev.RegisterEvent, ev, "PLAYER_REGEN_ENABLED")
+    ev:SetScript("OnEvent", function(_, event, unit)
+        if event == "PLAYER_LOGIN" then C_Timer.NewTicker(0.2, function() try(P.Tick) end)
+        elseif event == "NAME_PLATE_UNIT_REMOVED" then
+            unit = safe(unit)
+            if unit and shown[unit] then try(Off, unit) end             -- the next mob to use this nameplate starts clean
+        elseif event == "PLAYER_REGEN_ENABLED" then
+            local s = P.seen
+            if db and s.me + s.close + s.mate + s.hidden + s.nobar > 0 then
+                db.plateLog = date("%m-%d %H:%M") .. ": " .. P.Report()  -- the last fight's answer, saved for debugging
+            end
+            try(P.Clear)
+        end
+    end)
+end)()
