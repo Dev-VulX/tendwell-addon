@@ -318,6 +318,7 @@ local DEFAULTS = {
     bearCoach = true,       -- Lacerate and Roar lights, and a score after each bear fight
     bearTips = true,        -- words on the screen after a fight with the one thing to do better (nothing after a good fight)
     bearBoom = true,        -- and a horn with them (it was a boom before 2.11.7)
+    bearThreat = true,      -- in a group: who has your mobs and who's close, during the fight
 }
 
 local SOUNDS = {
@@ -2805,6 +2806,13 @@ end
 ---------------------------------------------------------------------------
 local threatWarned, threatGUID, tankingGUID = false, nil, nil
 
+-- A mob you had, that isn't your target, has gone to somebody (from BearCoach.lua). Same warning as for your target.
+function UI.TankLost(mob, who)
+    if not db.lostAggro then return end
+    ScreenText("Lost aggro: " .. mob .. " is on " .. who, 1, 0.2, 0.2)
+    Ping("threat")
+end
+
 function UI.CheckThreat()
     local fighting = UnitAffectingCombat("player") and UnitExists("target") and UnitCanAttack("player", "target")
         and not UnitIsDeadOrGhost("target")
@@ -4815,6 +4823,12 @@ function UI.BuildSettings()
         if TendwellBear and TendwellBear.Pop then TendwellBear.Pop("Drag these words wherever you like", true) end
     end)
     y = Option("bearBoom", "Play a horn with it", nil, y)
+    local ty2 = y
+    y = Option("bearThreat", "Show who's pulling threat while you tank",
+        "In a group, a small list during the fight: anyone who has a mob that should be yours, and anyone close to pulling one. It needs enemy nameplates on to see more than your target. Press Show me, then drag it where you like.", y)
+    Button("Show me", 130, "TOPLEFT", cur, "TOPLEFT", L + W - 140, ty2):SetScript("OnClick", function()
+        if TendwellBear and TendwellBear.TestThreat then TendwellBear.TestThreat() end
+    end)
 
     y = Section("Priest", y - 8)
     y = Option("weakenedSoul", "Weakened Soul on portraits",
