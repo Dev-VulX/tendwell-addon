@@ -8,7 +8,7 @@
 --   * chat lines, on-screen warnings and a different sound for each kind of alert
 --   * drag an item from your bags onto a portrait to open a trade window
 --   * threat warnings (before you pull, or when you lose aggro as the tank)
---   * enemy nameplates colored by who the mob is on, while you tank (2.11.12)
+--   * enemy nameplates colored by who the mob is on, in a group (2.11.12)
 --   * one-press mana and healing potion buttons that pick your best item
 --   * class extras: druid mana in forms, Innervate and bear lights, priest
 --     Weakened Soul and Fear Ward, paladin blessing sharing (2.6)
@@ -284,7 +284,7 @@ local DEFAULTS = {
     threatWarn = true,    -- warn before you pull a mob off the tank (healing pulls threat too)
     threatWarnPct = 80,   -- ...at this much of the tank's threat
     lostAggro = true,     -- when you tank: warn when your target turns away from you
-    plateColors = true,   -- when you tank in a group: color enemy nameplates by who the mob is on (2.11.12)
+    plateColors = true,   -- in a group: color enemy nameplates by who the mob is on (2.11.12)
     potionButtons = true, -- on-screen mana and healing potion buttons
     -- 2.6 class extras
     druidMana = true,       -- druids: your mana under the power bar in Bear and Cat Form
@@ -4838,7 +4838,7 @@ function UI.BuildSettings()
         "When you're the tank, a warning the moment your target turns to someone else, and who it's on now. You count as the tank when your group role says so, when your name is in Tank on the Home page, or in Bear Form or Defensive Stance.", y)
     local pcy = y
     y = Option("plateColors", "Color enemy nameplates by who they're on",
-        "While you tank in a group: |cff33e64dgreen|r is on you, |cffff9911orange|r is on you but someone is about to pull it, and |cffff2222pulsing red|r is on someone in your group. Mobs nobody is fighting, and ones another tank has, keep the game's color. Press Show me to see all three on nameplates near you.", y)
+        "In a group, in any form: |cff33e64dgreen|r is on you, |cffff9911orange|r is on you but someone is about to pull it, and |cffff2222pulsing red|r is on someone in your group. Mobs nobody is fighting keep the game's color. It stays off when somebody else is the group's tank and you're not in a tanking form. Press Show me to see all three on nameplates near you.", y)
     Button("Show me", 100, "TOPLEFT", cur, "TOPLEFT", L + W - 110, pcy):SetScript("OnClick", function() UI.Plates.Preview() end)
     local tn = Text("GameFontHighlightSmall", "Tip: turn on \"Your threat % on the target frame\" on the Blizzard page. The game draws it, so it keeps working in combat even when Tendwell can't read threat.", "TOPLEFT", L + 8, y)
     tn:SetWidth(W - 10)
@@ -5925,12 +5925,14 @@ TendwellInternals = {
 }
 
 ---------------------------------------------------------------------------
--- 2.11.12: enemy nameplates colored by who the mob is on, while you tank in a group.
+-- 2.11.12: enemy nameplates colored by who the mob is on, in a group.
 --   green = on you, orange = on you but someone is close to pulling it, pulsing red = on someone in your group.
 -- These stay Blizzard's own nameplates: a tint is laid over the filled part of the game's health bar, and nothing
 -- of the game's is changed, so names, cast bars and other nameplate add-ons are left alone.
 -- When the game hides who a mob is on, the nameplate keeps its normal color.
--- Debugging: UI.Plates.Report(), in "Test all" and the Debug report.
+-- 2.11.13: works in every form, unless somebody else is the group's tank. And the game's own red aggro flare is put away on
+-- nameplates we color: for anyone it doesn't count as a tank, that flare goes red when the mob is on YOU, the opposite of ours.
+-- Debugging: UI.Plates.Report(), in "Test all" and the Debug report. It ends with the last color changes and the form you were in.
 ---------------------------------------------------------------------------
 (function()     -- its own function: this file is at the game's limit of 200 local names
     local P = { seen = { me = 0, close = 0, mate = 0, hidden = 0, nobar = 0 } }
@@ -5941,6 +5943,38 @@ TendwellInternals = {
     local tints = setmetatable({}, { __mode = "k" })    -- the game's health bar -> our tint
     local shown, state = {}, {}             -- nameplate unit -> tint, and what it says
     local mates, tankedAt, previewUntil = {}, nil, nil
+    local otherTank = false                 -- somebody else in the group is its tank
+    local recent = {}                       -- the last color changes, for the Debug report
+    local flares = setmetatable({}, { __mode = "k" })   -- nameplates whose game flare we've put away
+    local FLARE = { "aggroHighlightBase", "aggroHighlightAdditive", "aggroFlash" }
+
+    -- The game's flare. It only shows or hides its pieces when the threat changes, so looking on every tick keeps it away.
+    local function HideFlare(unit)
+        local plate = C_NamePlate.GetNamePlateForUnit(unit)
+        local uf = plate and plate.UnitFrame
+        if not uf then return end
+        for _, k in ipairs(FLARE) do
+            local x = uf[k]
+            if x and x.Hide and x:IsShown() then x:Hide(); P.seen.flare = (P.seen.flare or 0) + 1 end
+        end
+        flares[uf] = unit
+    end
+    local function GiveFlareBack(unit)
+        for uf, u in pairs(flares) do
+            if u == unit then
+                flares[uf] = nil
+                local want = uf.aggroHighlightShown
+                if not isSecret(want) and want == true then
+                    for i = 1, 2 do local x = uf[FLARE[i]]; if x and x.Show then x:Show() end end
+                end
+            end
+        end
+    end
+    local function Note(unit, what)
+        local form = GetShapeshiftFormID and safe(GetShapeshiftFormID())
+        recent[#recent + 1] = date("%H:%M:%S") .. " " .. unit:gsub("nameplate", "#") .. " " .. what .. " (form " .. tostring(form or "none") .. ")"
+        if #recent > 12 then table.remove(recent, 1) end
+    end
 
     local function HealthBar(unit)
         local plate = C_NamePlate and C_NamePlate.GetNamePlateForUnit and C_NamePlate.GetNamePlateForUnit(unit)
@@ -5983,6 +6017,7 @@ TendwellInternals = {
     local function Off(unit)
         local t = shown[unit]
         shown[unit], state[unit] = nil, nil
+        GiveFlareBack(unit)
         if t then t.anim:Stop(); t.color:Hide(); t.flash:Hide(); t.what = nil end
     end
     function P.Clear() for unit in pairs(shown) do Off(unit) end end
@@ -5993,8 +6028,10 @@ TendwellInternals = {
         if not t then P.seen.nobar = P.seen.nobar + 1; Off(unit); return end
         if shown[unit] and shown[unit] ~= t then Off(unit) end
         shown[unit], state[unit] = t, what
+        HideFlare(unit)
         if t.what == what then return end
         t.what = what
+        if not previewUntil then Note(unit, what) end
         P.seen[what] = P.seen[what] + 1
         local c = COLOR[what]
         t.color:SetVertexColor(c[1], c[2], c[3])
@@ -6004,11 +6041,13 @@ TendwellInternals = {
 
     local function ReadMates()
         wipe(mates)
+        otherTank = false
         local raid = IsInRaid and IsInRaid()
         for i = 1, raid and 40 or 4 do
             local u, pet = (raid and "raid" or "party") .. i, (raid and "raidpet" or "partypet") .. i
             if safe(UnitExists(u)) and not safe(UnitIsUnit(u, "player")) then
                 mates[#mates + 1] = { unit = u, tank = IsTank(u) }
+                if mates[#mates].tank then otherTank = true end
                 if safe(UnitExists(pet)) then mates[#mates + 1] = { unit = pet } end
             end
         end
@@ -6041,16 +6080,17 @@ TendwellInternals = {
         if not (db and db.plateColors and InGroup() and safe(UnitAffectingCombat("player"))) then tankedAt = nil; return false end
         local now = GetTime()
         if SelfTanking() then tankedAt = now end
-        return tankedAt ~= nil and now - tankedAt <= GRACE
+        if tankedAt and now - tankedAt <= GRACE then return true end
+        return not otherTank and not (IsInRaid and IsInRaid())          -- nobody else is tanking, so who has it matters in any form
     end
 
     function P.Tick()
         local preview = previewUntil and GetTime() < previewUntil
         if not preview then
             if previewUntil then previewUntil = nil; P.Clear() end
-            if not P.Active() then if next(shown) then P.Clear() end return end
         end
         local raid = not preview and ReadMates()
+        if not preview and not P.Active() then if next(shown) then P.Clear() end return end
         local n = 0
         for i = 1, 40 do
             local u, what = "nameplate" .. i, nil
@@ -6093,7 +6133,8 @@ TendwellInternals = {
         local s = P.seen
         return (db.plateColors and "on" or "off") .. ", you count as the tank: " .. tostring(SelfTanking()) .. ", enemy nameplates setting: "
             .. tostring(GetCVarBool and GetCVarBool("nameplateShowEnemies")) .. ", near you: " .. plates .. " (" .. bars .. " can be colored)"
-            .. "; since login: green " .. s.me .. ", orange " .. s.close .. ", red " .. s.mate .. ", hidden by the game " .. s.hidden .. ", no bar found " .. s.nobar, bars == plates
+            .. "; since login: green " .. s.me .. ", orange " .. s.close .. ", red " .. s.mate .. ", hidden by the game " .. s.hidden .. ", no bar found " .. s.nobar
+            .. ", game flares put away " .. (s.flare or 0) .. "; last changes: " .. (#recent > 0 and table.concat(recent, ", ") or "none"), bars == plates
     end
 
     local ev = CreateFrame("Frame")
