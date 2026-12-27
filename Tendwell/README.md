@@ -30,7 +30,7 @@ Or add this repo to WowUp: `https://github.com/Dev-VulX/tendwell-addon`
 - **The right rank for their level:** buffing someone much lower than you picks the best rank they can have, instead of "Target is too low level".
 - **Change buffs on the fly:** right-click any portrait > Tendwell buffs, for just that person or their whole class.
 - **Drag an item onto a portrait** to open a trade window.
-- **Click the game's cooldown rows:** the small row of spell icons the game draws near your character (its Cooldown Manager) becomes clickable: click an icon to cast it, in combat too. The big row can be turned on as well (Class page > Every class).
+- **Click the game's cooldown rows:** the small row of spell icons the game draws near your character (its Cooldown Manager) becomes clickable: click an icon to cast it, in combat too. The big row works the same way. Either can be turned off (Class page > Every class). Druids can also click the Maul, Lacerate, Demoralizing Roar and Frenzied Regeneration lights in Bear Form; right-click one for the bear coach.
 - **Thanks strangers for you:** when a player outside your group buffs or heals you, your character does /thank at them, at most once every 5 minutes each. Works best with friendly nameplates on. In a fight the game hides who heals you, so buffs and heals over time still on you afterwards are thanked then, and a plain heal mid-fight can't be. Turn it off on the Alerts page.
 - **Blizzard built-ins:** turns on the game's own spoken party health alerts and raid frame helpers, without the chatty extras.
 

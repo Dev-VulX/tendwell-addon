@@ -14,6 +14,8 @@
 -- missed. Casts from the last few seconds before the fight are now added to it. And Demoralizing Roar never counts against you;
 -- its light also comes on when somebody new joins the fight. Enemies are counted by who has you on their threat list: the game kept saying
 -- nobody was in combat, so groups went unnoticed.
+-- 2.11.11: one exception: a Roar on the same lone enemy while yours still has more than 5 seconds left is mentioned after the fight.
+-- With adds, a new target, or when the game hides how many enemies there are, it's never mentioned. The score doesn't change either way.
 -- Threat watch (groups only): a small list during the fight of who has a mob that should be yours and who's close to pulling one,
 -- and afterwards how much you held, who pulled off you and how fast you got it back.
 --
@@ -83,6 +85,7 @@ local kept = {}                             -- target id -> { stacks, when }, wh
 local roarAt = -99
 local opening = {}                          -- casts before the fight has started: { key, when }
 
+local sameMob = false                       -- your last Roar was in this fight, and you haven't changed target since
 local function New()
     return { start = GetTime(), n = {}, best = 0, roarOn = 0, bear = 0, ticks = 0, foes = 0, near = 0, held = 0 }
 end
@@ -90,6 +93,7 @@ end
 function B.OnTarget()
     if targetKey then kept[targetKey] = { stacks, stackAt } end
     targetKey = safe(UnitGUID("target"))
+    sameMob = false
     local k = targetKey and kept[targetKey]
     stacks, stackAt = k and k[1] or 0, k and k[2] or -99
 end
@@ -115,6 +119,11 @@ function B.OnCast(id)
         stackAt = now
         if fight then fight.best = math.max(fight.best, stacks) end
     elseif key == "roar" then
+        if fight then
+            local f = B.Foes()
+            if f == 1 and fight.foes <= 1 and sameMob and B.RoarLeft() > 5 then fight.extra = (fight.extra or 0) + 1 end
+            sameMob = true
+        end
         roarAt = now
         if fight then fight.roared = fight.near end
     end
@@ -130,6 +139,7 @@ local function AddOpening()
     for _, c in ipairs(opening) do
         if now - c[2] <= PULL then
             Count(c[1]); said[#said + 1] = c[1]
+            if c[1] == "roar" then sameMob = true end
             if c[1] == "lac" then fight.best = math.max(fight.best, (B.Stacks())) end
         end
     end
@@ -148,6 +158,8 @@ local function Foes()
     end
     return n > 0 and n or nil                                        -- in a fight, none means we can't tell
 end
+
+B.Foes = Foes
 
 local lastTick
 function B.Tick()
@@ -415,6 +427,7 @@ function B.Tip(r)
         return "Lacerate got to " .. r.lac .. " of 5. On a single enemy, keep pressing it until it's at 5, then Swipe or Maul with what's left.",
             "Lacerate only got to " .. r.lac .. ". Stack it to 5"
     end
+    if (r.extra or 0) >= 1 then return "You used Demoralizing Roar again on the same enemy while it was still up. It lasts 30 seconds, so on a single target spend that rage on Lacerate or Maul.", "One Roar is enough on a single target. It lasts 30 seconds" end
     if r.roar < 60 then return "Demoralizing Roar was up " .. r.roar .. "% of the fight. Use it once at the pull, then again when its light comes on. You take less damage while it's up.", "Keep Demoralizing Roar up. It was only up " .. r.roar .. "%" end
     if r.pack and r.swipe < 10 then return "That was a pack. Swipe hits three at once, so lean on it more when there are three or more.", "Swipe more on big packs" end
     if r.ff == 0 and r.pulls then return "Faerie Fire is free in Bear Form and builds threat. Use it on the pull.", "Open with Faerie Fire. It's free" end
@@ -496,13 +509,13 @@ local function Finish(f, done, taken, threat)
         rate = per(presses), maul = per(f.n.maul), swipe = per(f.n.swipe), ff = f.n.ff or 0, pack = f.sawFoes and f.foes >= PACK or nil,
         -- two enemies, or the game hid how many there were and you Swiped like there was a group
         two = (f.sawFoes and f.foes == 2) or (not f.sawFoes and (f.n.swipe or 0) >= 2) or nil,
-        foes = f.sawFoes and f.foes or nil, taken = taken, done = done, knowsLac = T.KnowsSpell("Lacerate"), threat = threat }
+        foes = f.sawFoes and f.foes or nil, taken = taken, done = done, knowsLac = T.KnowsSpell("Lacerate"), threat = threat, extra = f.extra }
     r.score = Grade(r)
     local d = db()
     d.bearFights = d.bearFights or {}
     table.insert(d.bearFights, r)
     while #d.bearFights > KEEP do table.remove(d.bearFights, 1) end
-    B.Log(r.secs .. "s, score " .. r.score .. ", lacerate " .. r.lac .. ", roar " .. r.roar .. "%, pulled with " .. (r.pull or "nothing seen") .. ", faerie fire " .. r.ff .. ", rate " .. r.rate .. ", maul " .. r.maul
+    B.Log(r.secs .. "s, score " .. r.score .. ", lacerate " .. r.lac .. ", roar " .. r.roar .. "%, extra roars " .. (r.extra or 0) .. ", pulled with " .. (r.pull or "nothing seen") .. ", faerie fire " .. r.ff .. ", rate " .. r.rate .. ", maul " .. r.maul
         .. ", swipe " .. r.swipe .. ", enemies " .. tostring(r.foes or "hidden") .. ", taken " .. tostring(taken or "hidden"))
     if B.win and B.win:IsShown() then B.Refresh() end
     B.AfterFight(r)
@@ -524,7 +537,7 @@ local function Meter(kind)
 end
 B.Meter = Meter
 
-function B.Start() B.HidePop(); if B.On() then fight = New(); lastTick = GetTime(); watch, lastWatch = NewWatch(), nil; ReadMates(); AddOpening() end end
+function B.Start() B.HidePop(); if B.On() then fight = New(); sameMob = false; lastTick = GetTime(); watch, lastWatch = NewWatch(), nil; ReadMates(); AddOpening() end end
 function B.Stop()
     local f = fight
     fight, kept = nil, {}

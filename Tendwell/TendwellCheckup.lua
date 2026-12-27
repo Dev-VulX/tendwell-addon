@@ -114,7 +114,13 @@ local function Steps()
     for who, what in pairs(UI.aggroSeen or {}) do parts[#parts + 1] = who .. ": " .. what end
     table.sort(parts)
     if bars < rings then return false, bars .. " of " .. rings .. " rings can show hidden threat" end
-    return rings .. " rings; last seen in a fight: " .. (#parts > 0 and table.concat(parts, ", ") or "nothing yet")
+    local lit = {}
+    for _, ov in pairs(T.hooked) do
+      for _, k in ipairs({ "aggro", "lowhp", "glow" }) do
+        if ov[k] and ov[k]:IsShown() then lit[#lit + 1] = k .. " on " .. tostring(ov.frame:GetName() or ov.nativeUnit or "a frame") end
+      end
+    end
+    return rings .. " rings; lit now: " .. (#lit > 0 and table.concat(lit, ", ") or "none") .. "; last seen in a fight: " .. (#parts > 0 and table.concat(parts, ", ") or "nothing yet")
   end)
   Add("Reagents", function()
     local needs = T.ReagentNeeds() or {}
@@ -166,6 +172,14 @@ local function Steps()
   end, { wait = 0.3 })
 
   -- Class extras
+  Add("Clickable bear lights", function()
+    local out = {}
+    for _, id in ipairs({ "maul", "fr", "lac", "roar" }) do
+      local s = CH[id]
+      if s then out[#out + 1] = id .. ": " .. (not s.clicker and "NO BUTTON" or (s.clickerOn and "ready" or "off") .. (s.clicker:IsShown() and ", showing" or "")) end
+    end
+    return #out > 0 and table.concat(out, "; ") or "not a druid"
+  end)
   Add("Class bar layout", function() if CH.Layout then CH.Layout() end; if CH.AimButtons then CH.AimButtons() end end)
   Add("Class checks (slow)", function() if CH.Slow then CH.Slow() end end)
   Add("Class checks (fast)", function() if CH.Fast then CH.Fast() end end)

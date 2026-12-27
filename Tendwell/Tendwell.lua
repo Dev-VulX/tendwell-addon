@@ -311,7 +311,7 @@ local DEFAULTS = {
     racials = true,         -- every class: your race's abilities (Escape Artist, Eureka, Stoneform...) as buttons
     -- 2.9 click the game's cooldown rows (ClickCooldowns.lua)
     clickUtility = true,    -- the small row: click an icon to cast it
-    clickEssential = false, -- the big row too
+    clickEssential = true,  -- the big row too (on for everyone since 2.11.10)
     -- 2.10 thank strangers who help you (Thanks.lua)
     thankStrangers = true,
     -- 2.11 druids: the bear coach (BearCoach.lua)
@@ -1402,6 +1402,36 @@ local aggroState = {}
 UI.aggroSeen = {} -- last threat answer per person, for the Debug report
 local threatSeen = { readable = 0, hidden = 0 }
 
+-- Which red ring lit up, on whom, and whether anyone was fighting. Goes in the saved
+-- activity log, so a ring that shouldn't be there can be traced afterwards.
+UI.ringOn = {}
+function UI.NoteRing(kind, unit, on)
+    local key = kind .. ":" .. (safe(UnitGUID(unit)) or unit)
+    if (UI.ringOn[key] or false) == on then return end
+    UI.ringOn[key] = on or nil
+    local R = _G.DevVulxErrors
+    if not (on and R and R.Note) then return end
+    local h, m = safe(UnitHealth(unit)), safe(UnitHealthMax(unit))
+    pcall(R.Note, "Tendwell", "red ring (" .. kind .. ") on " .. UnitLabel(unit)
+        .. ", health " .. tostring(h or "hidden") .. "/" .. tostring(m or "hidden")
+        .. ", you fighting: " .. tostring(safe(UnitAffectingCombat("player")))
+        .. ", them: " .. tostring(safe(UnitAffectingCombat(unit))))
+end
+
+-- 2.11.9: you're not fighting, so nobody gets an aggro ring. Every ring is put out
+-- directly, whoever its frame belongs to now, so one can't be left lit after a fight.
+function UI.ClearAggroRings()
+    if UnitAffectingCombat("player") then return end
+    for _, ov in pairs(hooked) do
+        local a = ov.aggro
+        if a and not a.testing then
+            if a.hiddenBar then pcall(a.hiddenBar.SetValue, a.hiddenBar, 1); a.hiddenBar:Hide() end
+            a.anim:Stop()
+            a:Hide()
+        end
+    end
+end
+
 local function UpdateAggro(unit)
     local active
     if UnitIsUnit(unit, "player") then
@@ -1410,6 +1440,8 @@ local function UpdateAggro(unit)
             and (InGroup() or db.selfAggroSolo)
     else
         active = db.aggro and InGroup() and UnitAffectingCombat("player") and not IsTank(unit) and KnownTank()
+            -- 2.11.9: somebody who isn't fighting can't have aggro (nil = the game won't say)
+            and safe(UnitAffectingCombat(unit)) ~= false
     end
     local status = active and UnitThreatSituation(unit) or nil
     local hidden = active and isSecret(status)
@@ -1447,6 +1479,7 @@ local function UpdateAggro(unit)
         end
     end
 
+    try(UI.NoteRing, "aggro", unit, (on or hidden) and true or false)
     if active then UI.aggroSeen[UnitLabel(unit)] = hidden and "hidden by the game" or ("threat " .. tostring(status)) end
 
     local key = safe(UnitGUID(unit)) or unit
@@ -2152,13 +2185,18 @@ local function UpdateVitals()
         -- low health ring
         if ov.lowhp and not ov.lowhp.testing then
             local shown = false
-            if live and hpCurve then
+            -- 2.11.9: when the health is readable, go by the number itself
+            local h, m = live and safe(UnitHealth(unit)), live and safe(UnitHealthMax(unit))
+            local known = h and m and m > 0
+            local fine = known and h / m * 100 >= db.lowHealthPct
+            if live and hpCurve and not fine then
                 shown = pcall(function()
                     local col = UnitHealthPercent(unit, false, hpCurve)
                     ov.lowhp.tex:SetVertexColor(col:GetRGBA())
                 end)
             end
             if shown then ShowAnim(ov.lowhp) else HideAnim(ov.lowhp) end
+            if unit and known then try(UI.NoteRing, "low health", unit, shown) end
         end
         -- low mana icon
         if ov.mana and not ov.manaTesting then
@@ -2273,6 +2311,7 @@ end
 
 local function FastTick()
     try(CheckDeaths)
+    try(UI.ClearAggroRings)
     for _, unit in ipairs(GroupUnits()) do try(UpdateAggro, unit) end
     try(UpdateRange)
     try(UpdateVitals)
@@ -2335,6 +2374,8 @@ PW:SetScript("OnEvent", function(self, event, arg1, ...)
         db.buffs = db.buffs or {}
         db.personal = db.personal or {}
         db.classBuffs = db.classBuffs or {}
+        -- 2.11.10: the big cooldown row is clickable too; switched on once, then your choice sticks
+        if not db.bigRowClickable then db.clickEssential = true; db.bigRowClickable = true end
         self:UnregisterEvent("ADDON_LOADED")
     elseif event == "PLAYER_LOGIN" then
         try(UI.BuildSettings)
@@ -3216,9 +3257,12 @@ local function Glow(f)
 end
 
 local function StartDrag(bar)
-    if IsShiftKeyDown() and not InCombatLockdown() then bar:StartMoving() end
+    if IsShiftKeyDown() and not InCombatLockdown() then bar:StartMoving(); bar.twMoving = true end
 end
 local function StopDrag(bar)
+    -- only after a real drag, and never in a fight (the game blocks that)
+    if not bar.twMoving or InCombatLockdown() then return end
+    bar.twMoving = nil
     bar:StopMovingOrSizing()
     local p1, _, p2, x, y = bar:GetPoint()
     db.classBarPos = { p1, p2, x, y }
@@ -3262,6 +3306,47 @@ local function AddLight(bar, id, spell, title, body, setting)
     bar.slots[#bar.slots + 1] = f
     CH[id] = f
     return f
+end
+
+-- 2.11.10: click a bear light to use the ability. An invisible spell button lies over the
+-- light. The game shows it only in Bear Form, in a fight too. Right-click opens the coach.
+function CH.MakeLightClickable(bar, f, name, title, body)
+    local b = CreateFrame("Button", name, bar, "SecureActionButtonTemplate")
+    b:SetAllPoints(f)
+    b:SetFrameLevel(f:GetFrameLevel() + 5)
+    local down = GetCVarBool and GetCVarBool("ActionButtonUseKeyDown")
+    b:RegisterForClicks(down and "LeftButtonDown" or "LeftButtonUp", "RightButtonUp")
+    b:RegisterForDrag("LeftButton")
+    b:SetAttribute("type1", "spell")
+    b:SetAttribute("spell1", f.spell)
+    b:SetAttribute("shift-type1", "none")   -- Shift is for dragging the row
+    b:SetHighlightTexture("Interface\\Buttons\\ButtonHilight-Square", "ADD")
+    b:SetPushedTexture("Interface\\Buttons\\UI-Quickslot-Depress")
+    b:SetScript("OnDragStart", function() StartDrag(bar) end)
+    b:SetScript("OnDragStop", function() StopDrag(bar) end)
+    b:SetScript("OnEnter", function(self)
+        GameTooltip:SetOwner(self, "ANCHOR_TOP")
+        GameTooltip:AddLine(title, 1, 1, 1)
+        GameTooltip:AddLine(body, nil, nil, nil, true)
+        GameTooltip:AddLine("Click to use " .. f.spell, 0.4, 1, 0.5)
+        GameTooltip:AddLine("Right-click for the bear coach. Shift-drag to move.", 0.6, 0.6, 0.6, true)
+        GameTooltip:Show()
+    end)
+    b:SetScript("OnLeave", GameTooltip_Hide)
+    b:SetScript("PostClick", function(_, mouse)
+        if mouse == "RightButton" and TendwellBear and TendwellBear.Show then TendwellBear.Show() end
+    end)
+    b:Hide()
+    f.clicker = b
+end
+
+-- Follows the light: there when the light is on the bar, and only in Bear Form
+function CH.SyncClicker(s, on)
+    local b = s.clicker
+    if not b or s.clickerOn == on then return end
+    s.clickerOn = on
+    if on then RegisterStateDriver(b, "visibility", "[bonusbar:3] show; [form:1] show; hide")
+    else UnregisterStateDriver(b, "visibility"); b:Hide() end
 end
 
 local function AddButton(bar, id, name, spell, title, setting)
@@ -3327,9 +3412,15 @@ function CH.BuildBar()
         AddLight(bar, "fr", "Frenzied Regeneration", "Frenzied Regeneration",
             "Lights up when your health is low in Bear Form: time for Frenzied Regeneration.", "frPrompt")
         AddLight(bar, "lac", "Lacerate", "Lacerate",
-            "The number is how many Lacerates you've put on your target. Lit until it's at 5, and glowing when it's about to fall off. With two enemies it waits until you've Swiped twice to hold them both. With three or more it stays off: Swipe instead. Click for the bear coach.", "bearCoach")
+            "The number is how many Lacerates you've put on your target. Lit until it's at 5, and glowing when it's about to fall off. With two enemies it waits until you've Swiped twice to hold them both. With three or more it stays off: Swipe instead.", "bearCoach")
         AddLight(bar, "roar", "Demoralizing Roar", "Demoralizing Roar",
-            "Counts down your Demoralizing Roar and lights up when it's time to use it again. Click for the bear coach.", "bearCoach")
+            "Counts down your Demoralizing Roar and lights up when it's time to use it again.", "bearCoach")
+        for _, l in ipairs({
+            { "maul", "TendwellMaulClick", "Maul", "Lights up when your rage is high, so spend it. A gold line along the bottom means Maul is queued for your next swing." },
+            { "fr", "TendwellFrenziedClick", "Frenzied Regeneration", "Lights up when your health is low." },
+            { "lac", "TendwellLacerateClick", "Lacerate", "The number is how many you've put on your target. It glows when they're about to fall off." },
+            { "roar", "TendwellRoarClick", "Demoralizing Roar", "Counts down, and lights up when it's time to use it again." },
+        }) do try(CH.MakeLightClickable, bar, CH[l[1]], l[2], l[3], l[4]) end
     elseif cls == "PRIEST" then
         AddButton(bar, "fearward", "TendwellFearWardButton", "Fear Ward", "Fear Ward", "fearWardButton")
     elseif cls == "WARLOCK" then
@@ -3356,6 +3447,7 @@ function CH.Layout()
         else
             s:Hide()
         end
+        try(CH.SyncClicker, s, on and true or false)
     end
     bar:SetWidth(math.max(32, x - 6))
     bar:SetShown(x > 0)
@@ -4814,7 +4906,7 @@ function UI.BuildSettings()
     Stepper("frPct", 10, 80, 5, pct, "TOPLEFT", cur, "TOPLEFT", L + W - 130, fy)
     local by = y
     y = Option("bearCoach", "Bear coach",
-        "Lights for Lacerate stacks and Demoralizing Roar, and a score after each bear fight, next to your average and other bears. Click either light to open it.", y)
+        "Lights for Lacerate stacks and Demoralizing Roar, and a score after each bear fight, next to your average and other bears. In Bear Form, click a light to use that ability, or right-click it to open the coach.", y)
     Button("Open bear coach", 130, "TOPLEFT", cur, "TOPLEFT", L + W - 140, by):SetScript("OnClick", function() if TendwellBear and TendwellBear.Toggle then TendwellBear.Toggle() end end)
     local py2 = y
     y = Option("bearTips", "Tell me on the screen what to do better",
