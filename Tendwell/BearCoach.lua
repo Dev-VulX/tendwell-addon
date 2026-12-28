@@ -23,6 +23,11 @@
 -- Threat watch (groups only): a small list during the fight of who has a mob that should be yours and who's close to pulling one,
 -- and afterwards how much you held, who pulled off you and how fast you got it back.
 --
+-- 2.13.1: groups are pulled his way: Swipe once (it hits three), Tab and Lacerate each enemy once, then Swipe. So with two or more, Lacerate's
+-- light comes on after one Swipe, for any enemy that hasn't had one, and its number is how many have ("2/4"). The score and tips for a pack go by
+-- that: Lacerates count along with Swipes, and up to 4 enemies are expected to get one. When the game hides which enemy is which, a Lacerate after
+-- changing target counts as a new one. A lone enemy is still 5 stacks.
+--
 -- What the game allows (WoW Forever 1.60.1): the combat log is closed to add-ons and debuffs are hidden in a fight, but
 -- your own casts can be read. So stacks and Roar time are counted from what you press; a Lacerate that misses still counts.
 -- Damage taken comes from the game's own meter after the fight, when it's readable.
@@ -39,7 +44,8 @@ if not T then return end
 
 local LAC_TIME, LAC_MAX, ROAR_TIME = 15, 5, 30
 local PULL = 6                                       -- seconds before a fight starts that still count as the pull
-local SHORT, KEEP, PACK, HOLDS = 12, 60, 3, 2        -- seconds a fight needs to count; fights kept; enemies that make a pack; Swipes to hold a group before Lacerate
+local SHORT, KEEP, PACK, HOLDS = 12, 60, 3, 1        -- seconds a fight needs to count; fights kept; enemies that make a pack; Swipes to hold a group before Lacerate
+local SPREAD = 4                                     -- the most enemies in a pack that are expected to get a Lacerate each
 B.PEERS = {
     gear = { lac = 5, roar = 26, rate = 19, maul = 4 },
     top = { lac = 5, rate = 40, maul = 25 },
@@ -91,13 +97,23 @@ local opening = {}                          -- casts before the fight has starte
 
 local sameMob = false                       -- your last Roar was in this fight, and you haven't changed target since
 local function New()
-    return { start = GetTime(), n = {}, best = 0, roarOn = 0, bear = 0, ticks = 0, foes = 0, near = 0, held = 0 }
+    return { start = GetTime(), n = {}, best = 0, roarOn = 0, bear = 0, ticks = 0, foes = 0, near = 0, held = 0, tags = {}, spread = 0, ours = 0 }
 end
+
+-- Lacerate, one on each enemy: which ones have had it this fight.
+local tagged = false                        -- your target has had one since you picked it (for when the game hides which enemy it is)
+local function Tag()
+    if targetKey then
+        if not fight.tags[targetKey] then fight.tags[targetKey] = true; if not tagged then fight.spread = fight.spread + 1 end end
+    elseif not tagged then fight.spread = fight.spread + 1 end
+    tagged = true
+end
+local function Tagged() return tagged or (fight and targetKey and fight.tags[targetKey]) or false end
 
 function B.OnTarget()
     if targetKey then kept[targetKey] = { stacks, stackAt } end
     targetKey = safe(UnitGUID("target"))
-    sameMob = false
+    sameMob, tagged = false, false
     local k = targetKey and kept[targetKey]
     stacks, stackAt = k and k[1] or 0, k and k[2] or -99
 end
@@ -121,7 +137,7 @@ function B.OnCast(id)
     if key == "lac" then
         stacks = math.min(LAC_MAX, (B.Stacks()) + 1)
         stackAt = now
-        if fight then fight.best = math.max(fight.best, stacks) end
+        if fight then fight.best = math.max(fight.best, stacks); Tag() end
     elseif key == "roar" then
         if fight then
             local f, from = B.RoarFoes()
@@ -150,7 +166,7 @@ local function AddOpening()
         if now - c[2] <= PULL then
             Count(c[1]); said[#said + 1] = c[1]
             if c[1] == "roar" then sameMob = true end
-            if c[1] == "lac" then fight.best = math.max(fight.best, (B.Stacks())) end
+            if c[1] == "lac" then fight.best = math.max(fight.best, (B.Stacks())); Tag() end
         end
     end
     wipe(opening)
@@ -186,15 +202,24 @@ function B.Tick()
     if f then
         fight.sawFoes = true
         fight.foes = math.max(fight.foes, f)
-        if f > fight.near then fight.held = 0 end                   -- somebody new to hold
+        if f > fight.near and fight.near > 0 then fight.held = 0 end   -- somebody new to hold (the first look keeps the Swipe you pulled with)
         fight.near = f
         fight.roared = math.min(fight.roared or 0, f)
     end
+    fight.ours = math.max(fight.ours, (B.RoarFoes()) or 0)           -- leaves out somebody else's fight nearby
 end
--- Swipe before Lacerate right now? Yes for a pack, and for two until you've Swiped enough to hold them both.
-function B.SwipeFirst()
-    if not (fight and fight.sawFoes) then return false end
-    return fight.near >= PACK or (fight.near == 2 and fight.held < HOLDS)
+-- More than one enemy right now?
+local function Group() return fight and fight.sawFoes and fight.near >= 2 or false end
+-- Swipe before Lacerate right now? With two or more, until you've Swiped once since the last one joined.
+function B.SwipeFirst() return Group() and fight.held < HOLDS end
+-- Should Lacerate be lit? With a group: once on each enemy, then back to Swipe. Alone, or once the last two have theirs: stack to 5.
+function B.LacerateNow(n, left)
+    if B.SwipeFirst() then return false end
+    if Group() then
+        if not Tagged() and (targetKey or fight.spread < fight.foes) then return true end
+        if fight.near >= PACK or fight.spread < 2 then return false end
+    end
+    return n < LAC_MAX or left < 4
 end
 
 -- Somebody has joined since your last Roar, so they don't have it yet.
@@ -439,10 +464,18 @@ end
 ---------------------------------------------------------------------------
 -- After the fight
 ---------------------------------------------------------------------------
+-- How many enemies in a pack should have had a Lacerate. nil for older fights, or before you know it.
+function B.Want(r)
+    if not (r.pack and r.spread) or r.knowsLac == false then return nil end
+    return math.min(SPREAD, r.foes or PACK)
+end
 local function Grade(r)
     -- Out of 100: Lacerate 40 (Swipe on a pack), Roar 30, keeping busy 30.
     -- On two, either one is right: Swipe to hold them both, or Lacerate once you have them.
-    local main = r.pack and math.min(1, r.swipe / 14) or r.two and math.min(1, math.max(r.lac / LAC_MAX, r.swipe / 14)) or (r.lac / LAC_MAX)
+    -- On a pack: 25 for Swipe and Lacerate together, 15 for how many enemies got a Lacerate.
+    local busy = math.min(1, (r.swipe + r.lacs) / 14)
+    local want = B.Want(r)
+    local main = r.pack and (want and busy * 0.625 + math.min(1, r.spread / want) * 0.375 or busy) or r.two and math.max(r.lac / LAC_MAX, busy) or (r.lac / LAC_MAX)
     return math.floor(main * 40 + math.min(1, r.roar / 80) * 30 + math.min(1, r.rate / B.PEERS.gear.rate) * 30 + 0.5)
 end
 
@@ -459,21 +492,26 @@ function B.Tip(r)
     if t and (t.lost >= 2 or t.held < 80) then
         local name, n = Worst(t.who)
         local many = r.pack or r.two
-        local fix = (t.soon or 0) * 2 >= math.max(1, t.lost) and "Most of it went in the first few seconds. " .. (many and "Swipe before anything else, and ask them to give you a moment." or "Open with Faerie Fire and Lacerate, and ask them to give you a moment.")
-            or many and "Swipe more to hold the whole group, and Growl the one that gets away." or "Keep Lacerate at 5 and Maul with spare rage. Growl it back if it gets away."
+        local fix = (t.soon or 0) * 2 >= math.max(1, t.lost) and "Most of it went in the first few seconds. " .. (many and "Swipe once, then Tab and Lacerate each one, and ask them to give you a moment." or "Open with Faerie Fire and Lacerate, and ask them to give you a moment.")
+            or many and "Lacerate each one once, then keep Swiping, and Growl the one that gets away." or "Keep Lacerate at 5 and Maul with spare rage. Growl it back if it gets away."
         return "Mobs were on you " .. t.held .. "% of the fight" .. (name and (", and " .. name .. " pulled " .. n .. " off you. ") or ". ") .. fix,
-            name and (name .. " pulled " .. n .. " off you. " .. (many and "Swipe more" or "Stack Lacerate faster")) or ("You only held them " .. t.held .. "%. " .. (many and "Swipe more" or "Growl it back"))
+            name and (name .. " pulled " .. n .. " off you. " .. (many and "Swipe, then Lacerate each one" or "Stack Lacerate faster")) or ("You only held them " .. t.held .. "%. " .. (many and "Swipe, then Lacerate each one" or "Growl it back"))
     end
     if r.two then
-        if r.swipe < 5 and r.lac < 4 then return "There was more than one enemy. Swipe a couple of times first to hold them all, then stack Lacerate on the one you're hitting.", "Swipe first to hold them all, then Lacerate" end
+        if r.swipe < 5 and r.lac < 4 and (r.spread or 0) < 2 then return "There was more than one enemy. Swipe once to grab them, then Tab and Lacerate each one.", "Swipe once, then Lacerate each one" end
     elseif not r.pack and r.lac < 4 and r.knowsLac ~= false then
         if r.lac == 0 then return "You didn't use Lacerate. On a single enemy, stack it to 5.", "Use Lacerate: stack it to 5" end
         return "Lacerate got to " .. r.lac .. " of 5. On a single enemy, keep pressing it until it's at 5, then Swipe or Maul with what's left.",
             "Lacerate only got to " .. r.lac .. ". Stack it to 5"
     end
     if r.roar < 60 then return "Demoralizing Roar was up " .. r.roar .. "% of the fight. Use it once at the pull, then again when its light comes on. You take less damage while it's up.", "Keep Demoralizing Roar up. It was only up " .. r.roar .. "%" end
-    if r.pack and r.swipe < 10 then return "That was a pack. Swipe hits three at once, so lean on it more when there are three or more.", "Swipe more on big packs" end
-    if r.ff == 0 and r.pulls then return "Faerie Fire is free in Bear Form and builds threat. Use it on the pull.", "Open with Faerie Fire. It's free" end
+    local want = B.Want(r)
+    if want and r.spread < want - 1 then                             -- one short is fine: some die before you get there
+        return "That was a pack of " .. (r.foes or "three or more") .. ", and " .. (r.spread == 0 and "none" or r.spread) .. " of them got a Lacerate. Swipe once, then Tab and put one on each, starting with any that Swipe missed. Then keep Swiping.",
+            "Tab and Lacerate each one. You got " .. r.spread .. " of " .. (r.foes or want)
+    end
+    if r.pack and r.swipe + (r.lacs or 0) < 10 then return "That was a pack. Once each one has a Lacerate, keep Swiping. It hits three at once.", "Swipe more on big packs" end
+    if r.ff == 0 and r.pulls and not (r.pack or r.two) then return "Faerie Fire is free in Bear Form and builds threat. Use it on the pull.", "Open with Faerie Fire. It's free" end
     if r.rate < 14 then return "There were long gaps between buttons. Faerie Fire costs no rage, so use it while you wait.", "Fill the gaps with Faerie Fire" end
     return NICE
 end
@@ -553,12 +591,18 @@ local function Finish(f, done, taken, threat)
         -- two enemies, or the game hid how many there were and you Swiped like there was a group
         two = (f.sawFoes and f.foes == 2) or (not f.sawFoes and (f.n.swipe or 0) >= 2) or nil,
         foes = f.sawFoes and f.foes or nil, taken = taken, done = done, knowsLac = T.KnowsSpell("Lacerate"), threat = threat, extra = f.extra }
+    r.lacs, r.spread = per(f.n.lac), f.spread
+    if f.ours > 0 and r.foes and f.ours < r.foes then                -- some of those were somebody else's
+        r.foes = f.ours; r.pack = f.ours >= PACK or nil; r.two = f.ours == 2 or nil
+    end
+    if not r.foes and f.spread >= 2 then r.two = true end             -- hidden, but you Lacerated more than one
+    if r.foes then r.spread = math.min(r.spread, math.max(r.foes, SPREAD)) end
     r.score = Grade(r)
     local d = db()
     d.bearFights = d.bearFights or {}
     table.insert(d.bearFights, r)
     while #d.bearFights > KEEP do table.remove(d.bearFights, 1) end
-    B.Log(r.secs .. "s, score " .. r.score .. ", lacerate " .. r.lac .. ", roar " .. r.roar .. "%, extra roars " .. (r.extra or 0) .. ", pulled with " .. (r.pull or "nothing seen") .. ", faerie fire " .. r.ff .. ", rate " .. r.rate .. ", maul " .. r.maul
+    B.Log(r.secs .. "s, score " .. r.score .. ", lacerate " .. r.lac .. " (on " .. r.spread .. " enemies), roar " .. r.roar .. "%, extra roars " .. (r.extra or 0) .. ", pulled with " .. (r.pull or "nothing seen") .. ", faerie fire " .. r.ff .. ", rate " .. r.rate .. ", maul " .. r.maul
         .. ", swipe " .. r.swipe .. ", enemies " .. tostring(r.foes or "hidden") .. ", taken " .. tostring(taken or "hidden"))
     if B.win and B.win:IsShown() then B.Refresh() end
     B.AfterFight(r)
@@ -580,7 +624,7 @@ local function Meter(kind)
 end
 B.Meter = Meter
 
-function B.Start() B.HidePop(); if B.On() then fight = New(); sameMob = false; lastTick = GetTime(); watch, lastWatch = NewWatch(), nil; ReadMates(); AddOpening() end end
+function B.Start() B.HidePop(); if B.On() then fight = New(); sameMob, tagged = false, false; lastTick = GetTime(); watch, lastWatch = NewWatch(), nil; ReadMates(); AddOpening() end end
 function B.Stop()
     local f = fight
     fight, kept = nil, {}
@@ -603,7 +647,7 @@ local function Average(list, key, from)
     local s, n = 0, 0
     for i = math.max(1, #list - (from or 30) + 1), #list do
         local r = list[i]
-        if r[key] and not (key == "lac" and r.pack) then s, n = s + r[key], n + 1 end
+        if r[key] and not (key == "lac" and (r.pack or r.two and (r.spread or 0) >= 2)) then s, n = s + r[key], n + 1 end
     end
     return n > 0 and s / n or nil
 end
@@ -631,10 +675,12 @@ function B.Lights(testing)
     if L and L:IsShown() then
         local n, left = B.Stacks()
         if testing then n, left = 3, 9 end
-        local lit = testing or (fighting and bear ~= false and (n < LAC_MAX or left < 4) and not B.SwipeFirst())
+        local lit = testing or (fighting and bear ~= false and B.LacerateNow(n, left))
+        local group = not testing and Group()
         L.lit:SetVertexColor(1, 1, 1, lit and 1 or 0); L.glow:SetVertexColor(1, 1, 1, lit and left > 0 and left < 4 and 0.9 or 0)
-        L.count:SetText(n > 0 and n or "")
-        if n >= LAC_MAX then L.count:SetTextColor(0.3, 1, 0.4) else L.count:SetTextColor(1, 0.82, 0.36) end
+        local got = group and math.min(fight.spread, fight.foes)
+        L.count:SetText(group and (got .. "/" .. fight.foes) or n > 0 and n or "")
+        if group and got >= fight.foes or not group and n >= LAC_MAX then L.count:SetTextColor(0.3, 1, 0.4) else L.count:SetTextColor(1, 0.82, 0.36) end
     end
     if R and R:IsShown() then
         local left = testing and 0 or B.RoarLeft()
@@ -649,7 +695,7 @@ end
 ---------------------------------------------------------------------------
 local GOLD, GREEN, BLUE = { 1, 0.82, 0.36 }, { 0.36, 0.86, 0.48 }, { 0.45, 0.52, 0.95 }
 local ROWS = {
-    { "lac", "Lacerate stacks", 5, "%.1f", "How high you stacked Lacerate on one enemy. Packs of three or more aren't counted." },
+    { "lac", "Lacerate stacks", 5, "%.1f", "How high you stacked Lacerate on one enemy. With a group it's how many of them got one, and that isn't in your average." },
     { "roar", "Roar up", 100, "%d%%", "How much of the fight your Demoralizing Roar was running." },
     { "rate", "Buttons a minute", 40, "%.0f", "Swipe, Lacerate, Roar, Faerie Fire and the rest. Rage holds everybody back at lower levels." },
     { "maul", "Mauls a minute", 25, "%.1f", "Maul rides on your next swing, so it doesn't cost you a turn." },
@@ -757,13 +803,14 @@ function B.Refresh()
     w.tip:SetText((B.Tip(r)))
     for i, d in ipairs(ROWS) do
         local key, vals = d[1], {}
-        vals[1] = r and not (key == "lac" and r.pack) and r[key] or nil
+        local many = key == "lac" and r and (r.pack or r.two and (r.spread or 0) >= 2)
+        vals[1] = r and not many and r[key] or nil
         vals[2] = Average(list, key)
         vals[3], vals[4] = B.PEERS.gear[key], B.PEERS.top[key]
         for c = 1, 4 do
             local cell, v = w.rows[i].cells[c], vals[c]
             local whole = key == "roar" and v and math.floor(v + 0.5) or v
-            cell.text:SetText(whole and d[4]:format(whole) or (c == 1 and r and r.pack and key == "lac" and "pack" or "--"))
+            cell.text:SetText(whole and d[4]:format(whole) or (c == 1 and many and (r.spread and r.foes and math.min(r.spread, r.foes) .. " of " .. r.foes or "group") or "--"))
             cell.bar:SetValue(v and math.min(d[3], v) or 0)
         end
     end

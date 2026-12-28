@@ -3508,13 +3508,13 @@ function CH.BuildBar()
         AddLight(bar, "fr", "Frenzied Regeneration", "Frenzied Regeneration",
             "Lights up when your health is low in Bear Form: time for Frenzied Regeneration.", "frPrompt")
         AddLight(bar, "lac", "Lacerate", "Lacerate",
-            "The number is how many Lacerates you've put on your target. Lit until it's at 5, and glowing when it's about to fall off. With two enemies it waits until you've Swiped twice to hold them both. With three or more it stays off: Swipe instead.", "bearCoach")
+            "The number is how many Lacerates you've put on your target. Lit until it's at 5, and glowing when it's about to fall off. With two or more enemies, Swipe once and it lights for each one you haven't Lacerated yet, and the number shows how many you've done, like 2/4. When it goes dark, Tab to the next one or keep Swiping.", "bearCoach")
         AddLight(bar, "roar", "Demoralizing Roar", "Demoralizing Roar",
             "Counts down your Demoralizing Roar and lights up when it's time to use it again.", "bearCoach")
         for _, l in ipairs({
             { "maul", "TendwellMaulClick", "Maul", "Lights up when your rage is high, so spend it. A gold line along the bottom means Maul is queued for your next swing." },
             { "fr", "TendwellFrenziedClick", "Frenzied Regeneration", "Lights up when your health is low." },
-            { "lac", "TendwellLacerateClick", "Lacerate", "The number is how many you've put on your target. It glows when they're about to fall off." },
+            { "lac", "TendwellLacerateClick", "Lacerate", "The number is how many you've put on your target. It glows when they're about to fall off. With a group it's how many enemies have had one, like 2/4." },
             { "roar", "TendwellRoarClick", "Demoralizing Roar", "Counts down, and lights up when it's time to use it again." },
         }) do try(CH.MakeLightClickable, bar, CH[l[1]], l[2], l[3], l[4]) end
     elseif cls == "PRIEST" then
