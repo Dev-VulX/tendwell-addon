@@ -25,10 +25,10 @@ Or add this repo to WowUp: `https://github.com/Dev-VulX/tendwell-addon`
 - **Aggro warnings:** when a mob comes off the tank onto someone else, or onto you when you're healing. In Bear Form or Defensive Stance you count as the tank, so it stays quiet.
 - **Threat warnings:** "Ease off" before your healing pulls a mob off the tank, and, when you tank, a warning the moment your target turns to someone else and who it's on.
 - **Who is it on:** in a group fight, the mobs your group is fighting get a health bar and a colored name over their heads, and your target's name strip gets the same colors. Everybody else keeps a plain name, and it all goes away after the fight. Press **Show me** on the Combat page to preview it.
-  - **Tanking:** green is on you, orange means someone is about to pull it, pulsing red is on someone else. Druids, warriors and paladins get this too when nobody in the party is marked as the tank.
+  - **Tanking:** green is on you, orange is the next one to slip (with two or more on you, the closest one is always orange, and it moves as you pick each one up), pulsing red is on someone else. Druids, warriors and paladins get this too when nobody in the party is marked as the tank.
   - **Doing damage:** green is on someone else, orange means you're about to pull it, pulsing red is on you.
   - **Healing:** the mobs are left alone and your party is watched instead. A party member's portrait, and the name over their head, turns orange when they're close to pulling a mob off the tank and pulsing red when it's on them. In dungeons and raids the game locks the names, so there it's the portraits. Needs group roles, or names under Tank and Healer on the Home page.
-  - **A soft chime** when something turns orange.
+  - **A soft chime** when something turns orange. When you tank, it waits until someone is really about to pull a mob off you.
 - **Potion buttons:** one press uses your best mana item (mana gem, mana potion, then Demonic Rune), another your best Healthstone or healing potion. Tendwell picks from your bags; both work in combat and can have their own keys.
 - **Game combat helpers, switched on for you:** cooldown numbers on your buttons, your heals as floating numbers, and your threat % on the target frame. All drawn by the game, so they work in combat.
 - **Smart buffing out of combat:** one button (or one key) casts whatever is missing next: rez, then missing buffs, then ones about to run out. Every class's buffs are built in with sensible defaults per class.

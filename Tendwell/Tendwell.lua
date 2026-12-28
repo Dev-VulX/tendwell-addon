@@ -4938,7 +4938,7 @@ function UI.BuildSettings()
         "When you're the tank, a warning the moment your target turns to someone else, and who it's on now. You count as the tank when your group role says so, when your name is in Tank on the Home page, or in Bear Form or Defensive Stance.", y)
     local pcy = y
     y = Option("plateColors", "Show who each mob is on, over its head and on your target",
-        "In a group fight, the mobs your group is fighting get a health bar and a colored name. |cffffd100Tanking:|r |cff33e64dgreen|r is on you, |cffff9911orange|r is on you but someone is about to pull it, |cffff2222pulsing red|r is on someone else. |cffffd100Doing damage:|r |cff33e64dgreen|r is on someone else, |cffff9911orange|r means ease off or switch, |cffff2222pulsing red|r is on you. Everybody else keeps a plain name, and it all goes away after the fight.", y)
+        "In a group fight, the mobs your group is fighting get a health bar and a colored name. |cffffd100Tanking:|r |cff33e64dgreen|r is on you, |cffff9911orange|r is on you but it's the next one to slip, |cffff2222pulsing red|r is on someone else. |cffffd100Doing damage:|r |cff33e64dgreen|r is on someone else, |cffff9911orange|r means ease off or switch, |cffff2222pulsing red|r is on you. Everybody else keeps a plain name, and it all goes away after the fight.", y)
     Button("Show me", 100, "TOPLEFT", cur, "TOPLEFT", L + W - 110, pcy):SetScript("OnClick", function() UI.Plates.Preview() end)
     local hcy = y
     y = Option("healColors", "Healing: watch the party instead of the mobs",
@@ -4946,7 +4946,7 @@ function UI.BuildSettings()
     Button("Show me", 100, "TOPLEFT", cur, "TOPLEFT", L + W - 110, hcy):SetScript("OnClick", function() UI.Plates.Preview(true) end)
     local osy = y
     y = Option("orangeSound", "Soft chime when something turns orange",
-        "So you hear it while you're looking somewhere else. At most every 3 seconds.", y)
+        "So you hear it while you're looking somewhere else. When you tank, it waits until someone is really about to pull a mob off you. At most every 3 seconds.", y)
     Button("Hear it", 100, "TOPLEFT", cur, "TOPLEFT", L + W - 110, osy):SetScript("OnClick", function() UI.Plates.Chime(true) end)
     local tn = Text("GameFontHighlightSmall", "Tip: turn on \"Your threat % on the target frame\" on the Blizzard page. The game draws it, so it keeps working in combat even when Tendwell can't read threat.", "TOPLEFT", L + 8, y)
     tn:SetWidth(W - 10)
@@ -6060,6 +6060,9 @@ TendwellInternals = {
 --   heal  mobs are left alone. Party members instead: orange = close to pulling a mob off the tank, pulsing red = it's on them,
 --         on the names over their heads and on their portraits. The game locks friendly nameplates in dungeons and raids, so
 --         there it's the portraits only. With nobody marked as the tank there's nothing to compare with, so it says so once.
+-- 2.13.2, tanking in a party: the mob closest to slipping is always orange, however far off that is, as long as two or more are on you. With one,
+-- or when the game hides the percents, orange still means 80%. As you pick that one up, the orange moves to the next. Another mob has to be 3 points closer to take it over, so it does not
+-- flicker. The chime is only for the 80%, never for the orange moving. Raids don't have this part: too many people to ask about.
 -- In the code "me" / "close" / "mate" are simply green / orange / pulsing red. A chime (Media\Chime.ogg) goes with orange.
 -- Debugging: UI.Plates.Report(), in "Test all" and the Debug report. It ends with the last color changes and the form you were in.
 ---------------------------------------------------------------------------
@@ -6068,6 +6071,8 @@ TendwellInternals = {
     UI.Plates = P
     local COLOR = { me = { 0.20, 0.90, 0.30 }, close = { 1, 0.58, 0.05 }, mate = { 1, 0.08, 0.08 } }
     local CLOSE_ON, CLOSE_OFF = 80, 70      -- percent of a pull: orange comes on at the first and goes off below the second
+    local LEAD = 3                          -- points another mob has to be ahead by to become the next to slip
+    local hot, nextUp, nextPct = {}, nil, nil   -- tanking: units past the 80% line; the one that's next to slip, and how close it is
     local GRACE = 4                         -- seconds the colors stay after you leave Bear Form mid-fight (a potion, a heal)
     local tints = setmetatable({}, { __mode = "k" })    -- the game's health bar -> our tint
     local shown, state = {}, {}             -- nameplate unit -> tint, and what it says
@@ -6118,7 +6123,7 @@ TendwellInternals = {
     end
     -- Orange coming down from red is good news, so it's quiet. So is your own target when "Ease off" is about to sound anyway.
     local function MaybeChime(unit, before, what)
-        if what ~= "close" or before == "mate" or P.mode == "heal" then return end
+        if what ~= "close" or before == "mate" or P.mode ~= "dps" then return end      -- tanking has its own, in P.Who
         if P.mode == "dps" and db.threatWarn and (unit == "target" or safe(UnitIsUnit(unit, "target"))) then return end
         P.Chime()
     end
@@ -6179,7 +6184,7 @@ TendwellInternals = {
         if t.what == what then return end
         MaybeChime(unit, t.what, what)
         t.what = what
-        if not previewUntil then Note(unit, what) end
+        if not previewUntil then Note(unit, what .. (unit == nextUp and " next to slip " .. math.floor(nextPct or 0) .. "%" or "")) end
         P.seen[what] = P.seen[what] + 1
         local c = COLOR[what]
         t.color:SetVertexColor(c[1], c[2], c[3])
@@ -6358,25 +6363,56 @@ TendwellInternals = {
         return raid
     end
 
-    -- Who a mob is on: "me", "close", "mate", or nil (nobody, another tank, or the game won't say)
+    -- Past the 80% line or not. The chime goes with passing it, unless the mob is just coming back from somebody else.
+    local function Hot(unit, on)
+        if on and not hot[unit] and state[unit] ~= "mate" and (unit ~= "target" or not C_NamePlate.GetNamePlateForUnit("target")) then P.Chime() end
+        hot[unit] = on or nil
+        return on and "close" or "me"
+    end
+    -- Who a mob is on: "me", "close", "mate", or nil (nobody, another tank, or the game won't say). Then how close anybody is to pulling it.
     function P.Who(unit, raid)
         local mine = UnitThreatSituation("player", unit)
         if isSecret(mine) then P.seen.hidden = P.seen.hidden + 1; return nil end
-        if mine == 2 then return "close" end                            -- the game says someone has passed you already
+        if mine == 2 then return Hot(unit, true), 200 end               -- the game says someone has passed you already
         if mine == 3 then
-            if raid then return "me" end                                -- 40 people times every mob is too much to ask for the percent
-            local edge = state[unit] == "close" and CLOSE_OFF or CLOSE_ON
+            if raid then return Hot(unit, false) end                    -- 40 people times every mob is too much to ask for the percent
+            local most
             for _, m in ipairs(mates) do
                 local ok, _, _, pct = pcall(UnitDetailedThreatSituation, m.unit, unit)
                 pct = ok and safe(pct)
-                if pct and pct >= edge then return "close" end
+                if pct and pct > (most or 0) then most = pct end
             end
-            return "me"
+            return Hot(unit, most ~= nil and most >= (hot[unit] and CLOSE_OFF or CLOSE_ON)), most
         end
+        hot[unit] = nil
         for _, m in ipairs(mates) do
             local st = safe(UnitThreatSituation(m.unit, unit))
             if st and st >= 2 then return not m.tank and "mate" or nil end
         end
+    end
+
+    -- Tanking: of the mobs on you, the one closest to slipping. nil with fewer than two, or when nobody else has any threat.
+    local function PickNext(whats, pcts)
+        local held, best = 0, nil
+        for unit, what in pairs(whats) do
+            if what == "me" or what == "close" then
+                held = held + 1
+                if pcts[unit] and (not best or pcts[unit] > pcts[best]) then best = unit end
+            end
+        end
+        if held < 2 or not best then nextUp, nextPct = nil, nil return end
+        local still = nextUp and whats[nextUp] and whats[nextUp] ~= "mate" and pcts[nextUp]
+        if not (still and pcts[best] < still + LEAD) then
+            if best ~= nextUp then P.seen.next = (P.seen.next or 0) + 1 end
+            nextUp = best
+        end
+        nextPct = pcts[nextUp]
+    end
+    local function IsNext(unit)
+        if not nextUp then return false end
+        if unit == nextUp then return true end
+        local a, b = C_NamePlate.GetNamePlateForUnit(unit), C_NamePlate.GetNamePlateForUnit(nextUp)
+        return a ~= nil and a == b
     end
 
     -- The same for somebody who isn't tanking, so turned around: on you is the bad one.
@@ -6502,6 +6538,7 @@ TendwellInternals = {
         if next(shown) then P.Clear() end
         if next(bare) or next(named) then AllPlain() end
         if next(P.heal) then ClearHeal() end
+        wipe(hot); nextUp, nextPct = nil, nil
         TargetOff()
     end
     P.AllOff = AllOff
@@ -6533,18 +6570,39 @@ TendwellInternals = {
         end
         local Who = mode == "dps" and P.WhoDps or P.Who
         local n = 0
+        local whats, pcts = {}, {}
         for i = 1, 40 do
-            local u, what, fought = "nameplate" .. i, nil, false
+            local u, what = "nameplate" .. i, nil
             local there = safe(UnitExists(u)) and safe(UnitCanAttack("player", u))
             if there and not safe(UnitIsDeadOrGhost(u)) then
                 if preview then
                     n = n + 1
                     what = ({ "me", "close", "mate" })[(n + math.floor((previewUntil - GetTime()) / 2)) % 3 + 1]
                 else
-                    what = Who(u, raid)
+                    what, pcts[u] = Who(u, raid)
                 end
-                fought = what ~= nil or Fought(u)
+                whats[u] = what
             end
+        end
+        local at = safe(UnitExists("target")) and safe(UnitCanAttack("player", "target")) and not safe(UnitIsDeadOrGhost("target"))
+        if at and not preview then
+            local what, pct = Who("target", raid)
+            whats.target = what
+            if mode == "tank" and not raid then
+                local plate = C_NamePlate.GetNamePlateForUnit("target")
+                pcts.target = pct
+                if plate then whats.target, pcts.target = nil, nil end  -- it's one of the nameplates, so it's counted already
+                PickNext(whats, pcts)
+                whats.target = what
+            else nextUp, nextPct = nil, nil end
+        elseif mode == "tank" and not raid and not preview then PickNext(whats, pcts)
+        else nextUp, nextPct = nil, nil end
+        for i = 1, 40 do
+            local u = "nameplate" .. i
+            local there = safe(UnitExists(u)) and safe(UnitCanAttack("player", u))
+            local what = whats[u]
+            if what == "me" and u == nextUp then what = "close" end
+            local fought = what ~= nil or (there and not safe(UnitIsDeadOrGhost(u)) and Fought(u)) or false
             if what then Paint(u, what); ColorName(u, what)
             else
                 if shown[u] then Off(u) end
@@ -6554,9 +6612,12 @@ TendwellInternals = {
         end
         if not preview then P.seen.most = math.max(P.seen.most or 0, C_NamePlate and C_NamePlate.GetNamePlates and #C_NamePlate.GetNamePlates() or 0) end
         local what
-        if safe(UnitExists("target")) and safe(UnitCanAttack("player", "target")) and not safe(UnitIsDeadOrGhost("target")) then
+        if at then
             if preview then n = n + 1; what = ({ "me", "close", "mate" })[math.floor((previewUntil - GetTime()) / 2) % 3 + 1]
-            else what = Who("target", raid) end
+            else
+                what = whats.target
+                if what == "me" and IsNext("target") then what = "close" end
+            end
         end
         if what then PaintTarget(what) else TargetOff() end
         return n
@@ -6595,7 +6656,7 @@ TendwellInternals = {
             .. "), names locked here: " .. tostring(Locked()) .. ", friends' nameplates setting: " .. tostring(GetCVarBool("nameplateShowFriendlyPlayers"))
             .. ", party orange " .. (s.healclose or 0) .. " red " .. (s.healmate or 0) .. ", chimes " .. (s.chimes or 0) .. " " .. (s.chime or "") .. ", you count as the tank: " .. tostring(SelfTanking()) .. ", enemy nameplates setting: "
             .. tostring(GetCVarBool and GetCVarBool("nameplateShowEnemies")) .. ", near you: " .. plates .. " (" .. bars .. " can be colored)"
-            .. "; since login: green " .. s.me .. ", orange " .. s.close .. ", red " .. s.mate .. ", hidden by the game " .. s.hidden .. ", no bar found " .. s.nobar
+            .. "; since login: green " .. s.me .. ", orange " .. s.close .. ", red " .. s.mate .. ", next to slip picked " .. (s.next or 0) .. " times, hidden by the game " .. s.hidden .. ", no bar found " .. s.nobar
             .. ", target frame colored " .. (s.target or 0) .. " times (parts missing " .. (s.noframe or 0) .. "), most nameplates the game had up " .. (s.most or 0)
             .. ", names only on others: " .. (next(bare) and "yes" or "no") .. ", nameplates turned on for a fight " .. (s.turnedOn or 0) .. " times (refused " .. (s.refused or 0) .. ")"
             .. ", game flares put away " .. (s.flare or 0) .. "; last changes: " .. (#recent > 0 and table.concat(recent, ", ") or "none"), bars == plates
@@ -6612,6 +6673,7 @@ TendwellInternals = {
         if event == "PLAYER_LOGIN" then C_Timer.NewTicker(0.2, function() try(P.Tick) end)
         elseif event == "NAME_PLATE_UNIT_REMOVED" then
             unit = safe(unit)
+            if unit then hot[unit] = nil; if nextUp == unit then nextUp, nextPct = nil, nil end end
             if unit and shown[unit] then try(Off, unit) end             -- the next mob to use this nameplate starts clean
             if unit then named[unit], plain[unit] = nil, nil; try(Dress, unit) end
         elseif event == "NAME_PLATE_UNIT_ADDED" or event == "PLAYER_REGEN_DISABLED" then
@@ -6622,7 +6684,7 @@ TendwellInternals = {
             -- saved after every group fight, even when nothing was colored: that's an answer too
             if db and InGroup() then db.plateLog = date("%m-%d %H:%M") .. ": " .. P.Report() end
             try(P.Tick)                                                 -- puts everything back, unless the others are still fighting
-        elseif event == "PLAYER_TARGET_CHANGED" then try(P.Tick)        -- a new target never wears the last one's color
+        elseif event == "PLAYER_TARGET_CHANGED" then hot.target = nil; try(P.Tick)        -- a new target never wears the last one's color
         end
     end)
 end)()
