@@ -4840,6 +4840,17 @@ function UI.BuildSettings()
     y = Option("minimap", "Minimap button", "Left-click opens these settings, right-click runs the test. Drag it around the minimap.", y)
     y = NameField("tank", "Tank", "Leave empty to use group roles. Used for the aggro warning, Thorns, Fear Ward and Earth Shield.", y - 4)
     y = NameField("healer", "Healer", "Leave empty to use group roles. Used for Soulstone and other healer picks.", y)
+    do
+        local E = _G.DevVulxErrors
+        if E and E.ShareSwitch then
+            local cb = E.ShareSwitch(cur, "Tendwell", nil, "GameFontNormal")
+            cb:SetSize(26, 26)
+            cb:SetPoint("TOPLEFT", L + 4, y - 4)
+            cb.label:SetTextColor(1, 1, 1)
+            refreshers[#refreshers + 1] = cb.Sync
+            y = y - 36
+        end
+    end
     EndPage(home, y)
 
     -- Version footer

@@ -1,5 +1,5 @@
 -- Error recorder, shared by the whole family of add-ons (Last Watch, Tendwell, Stashwise, Handiwork,
--- See You Soon, Chat Scribe). The same file ships in each one and loads first, so it catches
+-- See You Soon, Chat Scribe, Worthwhile, Layover, Always Logging). The same file ships in each one and loads first, so it catches
 -- errors even while the rest of the add-on is still loading.
 --
 -- What it does:
@@ -14,6 +14,7 @@
 --   * version 2: each add-on's recent activity (its debug log) is saved with the errors, so the lead-up
 --     to a problem is there too; errors you haven't looked at yet get a notice again at your next login;
 --     and the list is always reachable without typing anything: Escape > Options > AddOns > Add-on errors
+--   * version 5: ErrorSharing.lua, right after this one, can send them to the person who makes the add-ons. Off unless switched on.
 --
 -- One limit no add-on can get around: the game writes saved files only when you log out, exit or /reload.
 -- If the game itself crashes and closes, that session's errors and logs are lost for every add-on.
@@ -21,7 +22,7 @@
 -- Whichever copy loads first sets things up; the others just add their add-on to the list.
 
 local ADDON = ...
-local VERSION = 4
+local VERSION = 5
 
 local R = _G.DevVulxErrors
 if type(R) ~= "table" then
@@ -30,13 +31,15 @@ if type(R) ~= "table" then
 end
 
 local MINE = { ["Stashwise"] = true, ["Tendwell"] = true, ["Handiwork"] = true, ["SeeYouSoon"] = true,
-               ["ChatScribe"] = true, ["LastWatch-Guild"] = true }
+               ["ChatScribe"] = true, ["LastWatch-Guild"] = true, ["Worthwhile"] = true, ["Layover"] = true,
+               ["AlwaysLogging"] = true }
 R.mine = R.mine or {}
 for k in pairs(MINE) do R.mine[k] = true end
 R.mine[ADDON] = true
 R.svNames[ADDON] = (ADDON:gsub("[^%w]", "")) .. "Errors"   -- e.g. StashwiseErrors, LastWatchGuildErrors
 
-local NICE = { ["LastWatch-Guild"] = "Last Watch Guild", ["SeeYouSoon"] = "See You Soon", ["ChatScribe"] = "Chat Scribe" }
+local NICE = { ["LastWatch-Guild"] = "Last Watch Guild", ["SeeYouSoon"] = "See You Soon", ["ChatScribe"] = "Chat Scribe",
+               ["AlwaysLogging"] = "Always Logging" }
 local MAX_MINE, MAX_OTHER = 100, 30
 local MAX_TRAIL = 150   -- lines of recent activity kept per add-on
 
@@ -78,6 +81,8 @@ if (R.version or 0) <= VERSION then
     t.list = t.list or {}
     return t
   end
+
+  R.Store = Store
 
   local function Stamp() return date("%m-%d %H:%M:%S") end
 
@@ -187,6 +192,7 @@ if (R.version or 0) <= VERSION then
       if t then t.list = {}; t.trail = {} end
     end
     R.pending, R.toasted, R.newCount, R.newFrom = {}, {}, 0, {}
+    if R.ClearInbox then pcall(R.ClearInbox) end
   end
 
   local function Flush(addon)
@@ -291,6 +297,7 @@ if (R.version or 0) <= VERSION then
       if e.stack and e.stack ~= "" then lines[#lines + 1] = e.stack end
       lines[#lines + 1] = ""
     end
+    if R.InboxReport then pcall(R.InboxReport, function(line) lines[#lines + 1] = line end) end
     -- What each add-on was doing just before (its last 30 log lines).
     for _, owner in ipairs(R.order) do
       local t = Store(owner)
@@ -310,8 +317,10 @@ if (R.version or 0) <= VERSION then
     local all = R.All()
     local mine, other = 0, 0
     for _, e in ipairs(all) do if e.notMine then other = other + 1 else mine = mine + 1 end end
-    w.summary:SetText(mine == 0 and other == 0 and "|cff7fdc7fNo errors saved.|r"
-      or ("|cffffd100" .. mine .. "|r from your add-ons" .. (other > 0 and ("  ·  " .. other .. " from other add-ons") or "")))
+    local sent = R.Inbox and #R.Inbox() or 0
+    w.summary:SetText(mine == 0 and other == 0 and sent == 0 and "|cff7fdc7fNo errors saved.|r"
+      or ("|cffffd100" .. mine .. "|r from your add-ons" .. (other > 0 and ("  ·  " .. other .. " from other add-ons") or "")
+        .. (sent > 0 and ("  ·  |cffffd100" .. sent .. "|r sent in by other people") or "")))
     w.box:SetText(Report())
     w.box:SetCursorPosition(0)
   end
@@ -435,7 +444,7 @@ if not R.loginHooked and CreateFrame then
       title:SetPoint("TOPLEFT", 16, -16); title:SetText("Add-on errors")
       local txt = p:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
       txt:SetPoint("TOPLEFT", title, "BOTTOMLEFT", 0, -10); txt:SetWidth(560); txt:SetJustifyH("LEFT")
-      txt:SetText("Last Watch, Tendwell, Stashwise, Handiwork, See You Soon and Chat Scribe save every error they hit, "
+      txt:SetText("Last Watch and its sister add-ons save every error they hit, "
         .. "with what each add-on was doing just before. It's kept when you log out, exit the game or reload.\n\n"
         .. "Click the button to see them. Click in the box, press Ctrl+A, then Ctrl+C to copy them.")
       local b = CreateFrame("Button", nil, p, "UIPanelButtonTemplate")
@@ -443,7 +452,8 @@ if not R.loginHooked and CreateFrame then
       b:SetScript("OnClick", function() if SettingsPanel and SettingsPanel:IsShown() then HideUIPanel(SettingsPanel) end; _G.DevVulxErrors.Open() end)
       p.count = p:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
       p.count:SetPoint("LEFT", b, "RIGHT", 12, 0)
-      p:SetScript("OnShow", function()
+      if X.AddSwitches then pcall(X.AddSwitches, p, b) end
+      p:HookScript("OnShow", function()
         local n = #_G.DevVulxErrors.All()
         p.count:SetText(n == 0 and "|cff7fdc7fNo errors saved.|r" or (n .. (n == 1 and " error saved." or " errors saved.")))
       end)
