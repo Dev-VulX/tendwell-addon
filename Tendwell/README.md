@@ -22,6 +22,7 @@ Or add this repo to WowUp: `https://github.com/Dev-VulX/tendwell-addon`
 - **What Tendwell can see:** one window shows what the game lets add-ons read, right now and in your last fight.
 - **Low health ring and low mana marker** on portraits, in combat too.
 - **Your heal-over-time icons** with countdown sweeps.
+- **What your heal over time will still heal:** a light green strip on the game's own health bars, starting where their health ends and shrinking as it ticks. Works in combat.
 - **Aggro warnings:** when a mob comes off the tank onto someone else, or onto you when you're healing. In Bear Form or Defensive Stance you count as the tank, so it stays quiet.
 - **Threat warnings:** "Ease off" before your healing pulls a mob off the tank, and, when you tank, a warning the moment your target turns to someone else and who it's on.
 - **Who is it on:** in a group fight, the mobs your group is fighting get a health bar and a colored name over their heads, and your target's name strip gets the same colors. Everybody else keeps a plain name, and it all goes away after the fight. Press **Show me** on the Combat page to preview it.

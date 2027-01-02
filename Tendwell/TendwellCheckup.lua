@@ -116,6 +116,12 @@ local function Steps()
     if not ok then return false, text end
     return text
   end)
+  Add("Heal over time strip", function()
+    if not (UI.Hots and UI.Hots.Report) then return false, "the heal over time strip didn't load" end
+    local text, ok = UI.Hots.Report()
+    if not ok then return false, text end
+    return text
+  end)
   Add("Aggro ring", function()
     local parts, rings, bars = {}, 0, 0
     for _, ov in pairs(T.hooked) do

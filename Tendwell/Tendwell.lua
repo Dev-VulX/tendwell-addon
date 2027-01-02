@@ -254,6 +254,7 @@ local DEFAULTS = {
     selfAggro = true,     -- warn when a mob turns on YOU (not the tank)
     selfAggroSolo = false, -- ...also when you're not in a group (off: solo you always have aggro)
     rangeFade = true,     -- fade party portraits that are out of range
+    hotPreview = true,    -- what your heal over time has left to heal, as a light green strip on the game's health bar (2.14.0)
     hots = true,          -- your heal-over-time icons on portraits
     deaths = true,        -- dead-member reminder after combat
     cureTip = true,       -- hover a glowing portrait to see which click cures it
@@ -1173,6 +1174,7 @@ local function BuildOverlay(frame)
     if frame == PetFrame and frame.SetAlpha then frame:SetAlpha(1) end
 
     SyncNative(ov)
+    if UI.Hots then try(UI.Hots.Build, ov) end
 
     if frame.HookScript then
         frame:HookScript("OnReceiveDrag", OnReceiveDrag)
@@ -2508,6 +2510,7 @@ PW:SetScript("OnEvent", function(self, event, arg1, ...)
             local spellID = select(2, ...)
             try(UI.OnOwnCast, spellID)
             try(UI.CH.OnCast, spellID)
+            try(UI.Hots.OnCast, spellID)
         end
     elseif event == "MODIFIER_STATE_CHANGED" then
         if UI.clickTipFrame then try(UI.RefreshClickTip) end
@@ -2531,7 +2534,7 @@ PW:SetScript("OnEvent", function(self, event, arg1, ...)
         C_Timer.After(0.3, RefreshAll)
     elseif event == "UNIT_SPELLCAST_SENT" then
         local _, unit, target, _, spellID = event, arg1, select(1, ...)
-        if arg1 == "player" then try(AnnounceRez, target, spellID); try(UI.CH.OnSent, target) end
+        if arg1 == "player" then try(AnnounceRez, target, spellID); try(UI.CH.OnSent, target); try(UI.Hots.OnSent, target, spellID) end
     elseif event == "PLAYER_TARGET_CHANGED" or event == "PLAYER_FOCUS_CHANGED" then
         local u = event == "PLAYER_TARGET_CHANGED" and "target" or "focus"
         HookFrames()
@@ -4903,6 +4906,9 @@ function UI.BuildSettings()
     y = Option("clickTip", "Click reminder on hover", "Hover any portrait to see what each of your clicks does. Hold Shift, Ctrl or Alt to see those sets. Works in combat.", y)
     y = Option("petFrames", "Pets too", "Cure glow, low health ring and smart cure on pet portraits, yours and your party's.", y)
     y = Option("hots", "Your heal-over-time icons", "Your HoTs on each portrait with a countdown sweep.", y)
+    local hpy = y
+    y = Option("hotPreview", "What your heal over time will still heal", "A light green strip on the game's own health bar, starting where their health ends. It shrinks as the heal ticks. At full health there's no room, so nothing shows. Works in combat.", y)
+    Button("Show me", 100, "TOPLEFT", cur, "TOPLEFT", L + W - 110, hpy):SetScript("OnClick", function() UI.Hots.Preview() end)
     y = Option("rangeFade", "Fade out-of-range party", "Party portraits go see-through when they're too far to heal.", y)
     y = Option("aggro", "Aggro warning", "Red flash and a sting sound when someone other than the tank gets hit (party only).", y)
     local sy2 = y
@@ -6707,5 +6713,234 @@ TendwellInternals = {
             try(P.Tick)                                                 -- puts everything back, unless the others are still fighting
         elseif event == "PLAYER_TARGET_CHANGED" then hot.target = nil; try(P.Tick)        -- a new target never wears the last one's color
         end
+    end)
+end)();
+
+---------------------------------------------------------------------------
+-- 2.14.0: how much your heal over time still has to heal, on the game's own health bars.
+-- A light green strip starts where their health ends. The game hides how much health they have, so Tendwell never asks: the strip
+-- is pinned to the end of the game's own bar and the game puts it in the right place. What runs over the end is cut off.
+-- How much is left is the spell's own description (it has the total and the seconds) and how long ago you cast it, tick by tick.
+-- Who it's on comes from the new buff that shows up on somebody right after your cast, or else the name the game gave for the cast.
+-- Gone early (used up, dispelled, died): the strip goes too. Only your own heals over time.
+-- Debugging: UI.Hots.Report(), in "Test all" and the Debug report.
+---------------------------------------------------------------------------
+(function()
+    local H = { strips = setmetatable({}, { __mode = "k" }), on = {}, recent = {}, seen = { cast = 0, lost = 0, nobar = 0 } }
+    UI.Hots = H
+    local SPELLS = { ["Rejuvenation"] = 3, ["Regrowth"] = 3, ["Renew"] = 3, ["Riptide"] = 3, ["Lifebloom"] = 1 }    -- seconds between ticks
+    local previewUntil
+
+    local function Note(text)
+        H.recent[#H.recent + 1] = date("%H:%M:%S") .. " " .. text
+        if #H.recent > 10 then table.remove(H.recent, 1) end
+    end
+
+    -- "Heals the target for 244 over 12 sec." / "... and another 259 over 21 sec." / "... 40 every 3 sec for 15 sec."
+    function H.Parse(text)
+        text = text:gsub(",(%d%d%d)", "%1"):lower()
+        local total, secs
+        for a, b in text:gmatch("(%d+)[^%d%.]- over (%d+) sec") do total, secs = a, b end
+        if not total then
+            local each, gap, long = text:match("(%d+)[^%d%.]- every (%d+) sec%a*[^%d]-(%d+) sec")
+            if each and tonumber(gap) > 0 then total, secs = tonumber(each) * tonumber(long) / tonumber(gap), long end
+        end
+        total, secs = tonumber(total), tonumber(secs)
+        if total and secs and total > 0 and secs > 0 then return total, secs end
+    end
+
+    local function NameOf(id)
+        local n = C_Spell and C_Spell.GetSpellName and safe(C_Spell.GetSpellName(id))
+        return n
+    end
+    local function KeyOf(unit) return safe(UnitGUID(unit)) or unit end
+
+    -- The ids of your own buffs on somebody, or nil when the game won't say.
+    local function Mine(unit)
+        if not (C_UnitAuras and C_UnitAuras.GetUnitAuraInstanceIDs) then return nil end
+        local ok, ids = pcall(C_UnitAuras.GetUnitAuraInstanceIDs, unit, "HELPFUL|PLAYER")
+        if not ok or isSecret(ids) or type(ids) ~= "table" then return nil end
+        local out = {}
+        for _, id in ipairs(ids) do
+            if isSecret(id) then return nil end
+            out[id] = true
+        end
+        return out
+    end
+
+    local sent, before = nil, {}
+    function H.OnSent(target, spellID)
+        if not db.hotPreview then return end
+        spellID = safe(spellID)
+        if not spellID or not SPELLS[NameOf(spellID) or ""] then return end
+        sent = safe(target)
+        wipe(before)
+        for _, u in ipairs(BuffUnits()) do before[KeyOf(u)] = Mine(u) end
+    end
+
+    local function Whose(name)
+        local units = BuffUnits()
+        for _, u in ipairs(units) do                                    -- a buff of yours that wasn't there before
+            local had, has = before[KeyOf(u)], Mine(u)
+            if had and has then for id in pairs(has) do if not had[id] then return u, id, "new buff" end end end
+        end
+        if name and name ~= "" then                                     -- put up again over the old one: go by the name
+            for _, u in ipairs(units) do
+                if name == safe(UnitName(u)) or (GetUnitName and name == safe(GetUnitName(u, true))) then return u, nil, "name" end
+            end
+            local first, found, several = name:match("^[^%s%-]+"), nil, false
+            for _, u in ipairs(units) do
+                local n = safe(UnitName(u))
+                if n and n:match("^[^%s%-]+") == first then
+                    if found and not UnitIsUnit(u, found) then several = true end
+                    found = found or u
+                end
+            end
+            if found and not several then return found, nil, "first name" end
+        end
+    end
+
+    function H.OnCast(spellID)
+        if not db.hotPreview then return end
+        spellID = safe(spellID)
+        local spell = spellID and NameOf(spellID)
+        if not spell or not SPELLS[spell] then return end
+        H.seen.cast = H.seen.cast + 1
+        local at, name = GetTime(), sent
+        local function Land(last)
+            local text = C_Spell.GetSpellDescription and safe(C_Spell.GetSpellDescription(spellID))
+            local total, secs = H.Parse(text or "")
+            local unit, id, how = Whose(name)
+            if how ~= "new buff" and not last then return false end     -- the buff can take a moment to show up
+            if not (total and unit) then
+                H.seen.lost = H.seen.lost + 1
+                Note(spell .. (total and ": couldn't tell who it's on" or ": no amount in its description (" .. tostring(text and text:sub(1, 90)) .. ")"))
+                return true
+            end
+            local key = KeyOf(unit)
+            H.on[key] = H.on[key] or {}
+            local old = H.on[key][spell]
+            H.on[key][spell] = { total = total, secs = secs, at = at, gap = SPELLS[spell], id = id or (old and old.id) }
+            Note(spell .. " on " .. UnitLabel(unit) .. ", " .. total .. " over " .. secs .. "s (by " .. how .. ")")
+            H.Tick()
+            return true
+        end
+        C_Timer.After(0.15, function()
+            local done
+            try(function() done = Land(false) end)
+            if not done then C_Timer.After(0.35, function() try(Land, true) end) end
+        end)
+    end
+
+    -- What one of them has left, in whole ticks.
+    function H.Left(h)
+        local left = h.secs - (GetTime() - h.at)
+        if left <= 0 then return 0 end
+        return h.total * math.min(1, math.ceil(left / h.gap - 0.02) * h.gap / h.secs)
+    end
+    local function Total(unit)
+        local key = KeyOf(unit)
+        local list = H.on[key]
+        if not list then return 0 end
+        if safe(UnitIsDeadOrGhost(unit)) then H.on[key] = nil return 0 end
+        local sum, has = 0, Mine(unit)
+        for spell, h in pairs(list) do
+            local left = H.Left(h)
+            if left <= 0 or (h.id and has and not has[h.id] and GetTime() - h.at > 0.8) then list[spell] = nil
+            else sum = sum + left end
+        end
+        if not next(list) then H.on[key] = nil end
+        return sum
+    end
+
+    function H.Build(ov)
+        local frame = ov.frame
+        local bar = frame.healthbar or frame.healthBar
+        if H.strips[ov] or type(bar) ~= "table" or not bar.GetStatusBarTexture or (bar.IsForbidden and bar:IsForbidden()) then return H.strips[ov] end
+        local clip = CreateFrame("Frame", nil, bar)
+        clip:SetAllPoints(bar)
+        clip:SetClipsChildren(true)
+        clip:SetFrameLevel(bar:GetFrameLevel())
+        local s = CreateFrame("StatusBar", nil, clip)
+        s:SetFrameLevel(bar:GetFrameLevel())
+        s:SetStatusBarTexture("Interface\\TargetingFrame\\UI-StatusBar")
+        s:SetStatusBarColor(0.62, 1, 0.62, 0.65)
+        local fill = s:GetStatusBarTexture()
+        if fill then
+            fill:SetDrawLayer("BACKGROUND", -1)                         -- under the numbers and the game's own incoming heals
+            local box = bar:GetParent()
+            local mask = bar.HealthBarMask or (box and box.HealthBarMask)
+            if mask and fill.AddMaskTexture then pcall(fill.AddMaskTexture, fill, mask) end     -- same rounded ends as the bar
+        end
+        s:Hide()
+        s.bar = bar
+        H.strips[ov] = s
+        return s
+    end
+
+    local function Place(s, preview)
+        local edge = s.bar:GetStatusBarTexture()
+        if not edge then return false end
+        local w = safe(s.bar:GetWidth())
+        if w and w > 0 and w ~= s.w then s.w = w; s:SetWidth(w) end
+        local to = preview or edge
+        if s.to ~= to then
+            s.to = to
+            s:ClearAllPoints()
+            if preview then s:SetPoint("TOPLEFT", s.bar, "TOPLEFT", (s.w or 100) * 0.7, 0); s:SetPoint("BOTTOMLEFT", s.bar, "BOTTOMLEFT", (s.w or 100) * 0.7, 0)
+            else s:SetPoint("TOPLEFT", edge, "TOPRIGHT"); s:SetPoint("BOTTOMLEFT", edge, "BOTTOMRIGHT") end
+        end
+        return s.w ~= nil
+    end
+
+    function H.Tick()
+        if not db then return end
+        local preview = previewUntil and GetTime() < previewUntil
+        if previewUntil and not preview then previewUntil = nil end
+        if not preview and not next(H.on) and not H.lit then return end
+        if not db.hotPreview then wipe(H.on) end
+        H.lit = false
+        for frame, ov in pairs(hooked) do
+            local s = H.strips[ov]
+            if s then
+                local unit = FrameUnit(frame)
+                local live = unit and frame:IsVisible() and UnitExists(unit) and not (ov.pet and not db.petFrames)
+                local amount = live and (preview and 1 or Total(unit)) or 0
+                if amount > 0 and Place(s, preview and "preview" or nil) then
+                    s:SetMinMaxValues(0, preview and 5 or UnitHealthMax(unit))
+                    s:SetValue(amount)
+                    s:Show()
+                    H.lit = true
+                elseif s:IsShown() then s:Hide() end
+            end
+        end
+    end
+
+    function H.Preview()
+        previewUntil = GetTime() + 8
+        H.Tick()
+        Print("the light green strip is on your health bars for 8 seconds. In play it starts where their health ends.")
+    end
+
+    function H.Report()
+        local n, known = 0, {}
+        for _ in pairs(H.strips) do n = n + 1 end
+        for spell in pairs(SPELLS) do
+            local id = C_Spell and C_Spell.GetSpellIDForSpellIdentifier and KnowsSpell(spell) and safe(C_Spell.GetSpellIDForSpellIdentifier(spell))
+            if id then
+                local total, secs = H.Parse(C_Spell.GetSpellDescription and safe(C_Spell.GetSpellDescription(id)) or "")
+                known[#known + 1] = spell .. " " .. (total and (total .. " over " .. secs .. "s") or "amount not readable")
+            end
+        end
+        table.sort(known)
+        return (db.hotPreview and "on" or "off") .. ", health bars ready: " .. n .. ", your spells: " .. (#known > 0 and table.concat(known, ", ") or "none")
+            .. ", cast " .. H.seen.cast .. ", not placed " .. H.seen.lost .. "; last: " .. (#H.recent > 0 and table.concat(H.recent, ", ") or "none"), n > 0
+    end
+    local ev = CreateFrame("Frame")
+    pcall(ev.RegisterEvent, ev, "PLAYER_LOGIN")
+    pcall(ev.RegisterEvent, ev, "PLAYER_LOGOUT")
+    ev:SetScript("OnEvent", function(_, event)
+        if event == "PLAYER_LOGIN" then C_Timer.NewTicker(0.2, function() try(H.Tick) end)
+        elseif db and H.seen.cast > 0 then db.hotLog = date("%m-%d %H:%M") .. ": " .. H.Report() end    -- saved on every reload
     end)
 end)()
