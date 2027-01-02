@@ -4907,7 +4907,7 @@ function UI.BuildSettings()
     y = Option("petFrames", "Pets too", "Cure glow, low health ring and smart cure on pet portraits, yours and your party's.", y)
     y = Option("hots", "Your heal-over-time icons", "Your HoTs on each portrait with a countdown sweep.", y)
     local hpy = y
-    y = Option("hotPreview", "What your heal over time will still heal", "A light green strip on the game's own health bar, starting where their health ends. It shrinks as the heal ticks. At full health there's no room, so nothing shows. Works in combat.", y)
+    y = Option("hotPreview", "What your heal over time will still heal", "A light green strip on the game's own health bar, starting where their health ends, or after the heal being cast on them. Where it ends is where their health will end up: it stays put while the bar fills toward it. At full health there's no room, so nothing shows. Works in combat.", y)
     Button("Show me", 100, "TOPLEFT", cur, "TOPLEFT", L + W - 110, hpy):SetScript("OnClick", function() UI.Hots.Preview() end)
     y = Option("rangeFade", "Fade out-of-range party", "Party portraits go see-through when they're too far to heal.", y)
     y = Option("aggro", "Aggro warning", "Red flash and a sting sound when someone other than the tank gets hit (party only).", y)
@@ -6723,7 +6723,13 @@ end)();
 -- How much is left is the spell's own description (it has the total and the seconds) and how long ago you cast it, tick by tick.
 -- 2.14.1: healing from gear counts. The description may already have it in; BASE below is what each rank heals with no gear, so if the
 -- description says more than that, it's used as it is, and if not, your healing bonus is added. Checked against Dave's combat logs
--- (Dec 2026 and Jan 2027): Rejuvenation 32 a tick bare and 48 with Rallying Cry of the Dragonslayer (80 healing), Regrowth 32 and 38.
+-- (Dec 2026 and Jan 2027): Rejuvenation 32 a tick bare and 48 in healing gear while Regrowth went from 32 to 38.
+-- 2.14.2: the strip starts where the heal you're casting will end, not under it. An unseen bar as long as all the healing on its way
+-- sits at the end of their health, and the strip is pinned to that. The game does the adding, so hidden numbers are fine.
+-- 2.14.3: the end of the strip is worked out once, when the heal over time lands, and stays put: health going up (ticks, crits, health
+-- coming back by itself) fills the bar toward it and never pushes it along. Three unseen bars end to end mark the spot: their health at
+-- that moment, all the ticks to come, and any heal being cast. The strip can't draw past it. The spot is worked out again only when it
+-- really changed: another heal over time, a heal that landed, damage, or a new top health (H.Again).
 -- Who it's on comes from the new buff that shows up on somebody right after your cast, or else the name the game gave for the cast.
 -- Gone early (used up, dispelled, died): the strip goes too. Only your own heals over time.
 -- Debugging: UI.Hots.Report(), in "Test all" and the Debug report.
@@ -6740,6 +6746,8 @@ end)();
     Ranks({ 139, 6074, 6075, 6076, 6077, 6078, 10927, 10928, 10929, 25315 }, { 9, 15, 25, 32, 41, 54, 74, 102, 134, 166 }, { 8, 14, 20, 26, 32, 38, 44, 50, 56, 60 })
     local SHARE = { ["Rejuvenation"] = 0.2, ["Regrowth"] = 0.5 / 7, ["Renew"] = 0.2 }       -- of your healing bonus, each tick
     local previewUntil
+    local LATE = 0.2                                                    -- a tick is counted as done this long after it's due, never before it shows
+    H.due, H.mark, H.again, H.hp, H.came = {}, {}, {}, {}, {}
 
     -- Your healing bonus. The game can hide it in a fight, so the last one it told us is kept.
     local function Bonus()
@@ -6833,6 +6841,9 @@ end)();
         if not db.hotPreview then return end
         spellID = safe(spellID)
         local spell = spellID and NameOf(spellID)
+        if spell and not SPELLS[spell] and next(H.on) then              -- an instant heal, maybe: it moves the end
+            if not (C_Spell.IsSpellHelpful and safe(C_Spell.IsSpellHelpful(spellID)) == false) then for key in pairs(H.on) do H.Again(key, "your heal") end end
+        end
         if not spell or not SPELLS[spell] then return end
         H.seen.cast = H.seen.cast + 1
         local at, name = GetTime(), sent
@@ -6852,6 +6863,7 @@ end)();
             H.on[key] = H.on[key] or {}
             local old = H.on[key][spell]
             H.on[key][spell] = { total = total, secs = secs, at = at, gap = SPELLS[spell], id = id or (old and old.id) }
+            H.Again(key, "new", true)
             Note(spell .. " on " .. UnitLabel(unit) .. ", " .. total .. " over " .. secs .. "s (by " .. how .. ", " .. gear .. ")")
             H.Tick()
             return true
@@ -6865,9 +6877,28 @@ end)();
 
     -- What one of them has left, in whole ticks.
     function H.Left(h)
-        local left = h.secs - (GetTime() - h.at)
+        local left = h.secs - (GetTime() - h.at) + LATE
         if left <= 0 then return 0 end
-        return h.total * math.min(1, math.ceil(left / h.gap - 0.02) * h.gap / h.secs)
+        return h.total * math.min(1, math.ceil(left / h.gap) * h.gap / h.secs)
+    end
+    -- Work out the end again for somebody: now, or as soon as no tick is just landing (or it would be counted twice).
+    function H.Again(key, why, now)
+        H.again[why] = (H.again[why] or 0) + 1
+        H.due[key] = now and 0 or H.due[key] or GetTime() + 0.1
+    end
+    local function Settle()
+        for key, at in pairs(H.due) do
+            local now, ready = GetTime(), true
+            if at > 0 and now < at + 1.5 then
+                ready = now >= at
+                for _, h in pairs(H.on[key] or {}) do
+                    local since = now - h.at
+                    local phase = since % h.gap
+                    if since > h.gap / 2 and (phase < LATE + 0.1 or phase > h.gap - 0.12) then ready = false end
+                end
+            end
+            if ready then H.due[key] = nil; H.mark[key] = (H.mark[key] or 0) + 1 end
+        end
     end
     local function Total(unit)
         local key = KeyOf(unit)
@@ -6892,7 +6923,10 @@ end)();
         clip:SetAllPoints(bar)
         clip:SetClipsChildren(true)
         clip:SetFrameLevel(bar:GetFrameLevel())
-        local s = CreateFrame("StatusBar", nil, clip)
+        local cap = CreateFrame("Frame", nil, clip)                     -- ends where the healing will; nothing in it shows past that
+        cap:SetClipsChildren(true)
+        cap:SetFrameLevel(bar:GetFrameLevel())
+        local s = CreateFrame("StatusBar", nil, cap)
         s:SetFrameLevel(bar:GetFrameLevel())
         s:SetStatusBarTexture("Interface\\TargetingFrame\\UI-StatusBar")
         s:SetStatusBarColor(0.62, 1, 0.62, 0.65)
@@ -6905,6 +6939,16 @@ end)();
         end
         s:Hide()
         s.bar = bar
+        local function Unseen(name)                                     -- only there to be measured from
+            local c = CreateFrame("StatusBar", nil, clip)
+            c:SetStatusBarTexture("Interface\\TargetingFrame\\UI-StatusBar")
+            c:SetAlpha(0)
+            c:SetMinMaxValues(0, 1); c:SetValue(0)
+            s[name] = c
+        end
+        Unseen("coming")                                                -- healing on its way; the game's own bar shows it
+        Unseen("was"); Unseen("plan"); Unseen("extra")                  -- the three that mark the end
+        s.cap = cap
         H.strips[ov] = s
         return s
     end
@@ -6913,15 +6957,58 @@ end)();
         local edge = s.bar:GetStatusBarTexture()
         if not edge then return false end
         local w = safe(s.bar:GetWidth())
-        if w and w > 0 and w ~= s.w then s.w = w; s:SetWidth(w) end
+        if w and w > 0 and w ~= s.w then s.w = w; for _, x in ipairs({ s, s.coming, s.was, s.plan, s.extra }) do x:SetWidth(w) end end
         local to = preview or edge
         if s.to ~= to then
             s.to = to
             s:ClearAllPoints()
-            if preview then s:SetPoint("TOPLEFT", s.bar, "TOPLEFT", (s.w or 100) * 0.7, 0); s:SetPoint("BOTTOMLEFT", s.bar, "BOTTOMLEFT", (s.w or 100) * 0.7, 0)
-            else s:SetPoint("TOPLEFT", edge, "TOPRIGHT"); s:SetPoint("BOTTOMLEFT", edge, "BOTTOMRIGHT") end
+            s.cap:ClearAllPoints()
+            if preview then s.cap:SetAllPoints(s.bar); s:SetPoint("TOPLEFT", s.bar, "TOPLEFT", (s.w or 100) * 0.7, 0); s:SetPoint("BOTTOMLEFT", s.bar, "BOTTOMLEFT", (s.w or 100) * 0.7, 0)
+            else
+                s.coming:ClearAllPoints()
+                s.coming:SetPoint("TOPLEFT", edge, "TOPRIGHT"); s.coming:SetPoint("BOTTOMLEFT", edge, "BOTTOMRIGHT")
+                local over = s.coming:GetStatusBarTexture()
+                s:SetPoint("TOPLEFT", over, "TOPRIGHT"); s:SetPoint("BOTTOMLEFT", over, "BOTTOMRIGHT")
+                local from, side = s.bar, "LEFT"
+                for _, x in ipairs({ s.was, s.plan, s.extra }) do
+                    x:ClearAllPoints()
+                    x:SetPoint("TOPLEFT", from, "TOP" .. side); x:SetPoint("BOTTOMLEFT", from, "BOTTOM" .. side)
+                    from, side = x:GetStatusBarTexture(), "RIGHT"
+                end
+                s.cap:SetPoint("TOPLEFT", s.bar, "TOPLEFT"); s.cap:SetPoint("BOTTOMRIGHT", from, "BOTTOMRIGHT")
+            end
         end
         return s.w ~= nil
+    end
+
+    -- How much healing is on its way to them, everybody's. It can be hidden: it's only ever handed back to the game.
+    local function Coming(s, unit, amount)
+        local v
+        if UnitGetIncomingHeals then
+            local ok, x = pcall(UnitGetIncomingHeals, unit)
+            if ok and (isSecret(x) or type(x) == "number") then v = x end
+        end
+        H.stacks = v ~= nil or H.stacks or false
+        local most = UnitHealthMax(unit)
+        for _, x in ipairs({ s.coming, s.extra }) do
+            x:SetMinMaxValues(0, most)
+            if not pcall(x.SetValue, x, v == nil and 0 or v) then x:SetValue(0); H.stacks = "the game wouldn't take the number" end
+        end
+        -- The end: their health right now and every tick to come, kept as it is until H.Again.
+        local key = KeyOf(unit)
+        local mark = H.mark[key] or 0
+        if s.key ~= key or s.mark ~= mark then
+            s.key, s.mark = key, mark
+            s.was:SetMinMaxValues(0, most); s.was:SetValue(UnitHealth(unit))
+            s.plan:SetMinMaxValues(0, most); s.plan:SetValue(amount)
+        end
+    end
+    -- Health that went down moves the end. The game doesn't always say, so it's asked two ways (here and UNIT_COMBAT).
+    local function Hurt(unit)
+        local key = KeyOf(unit)
+        local hp, old = safe(UnitHealth(unit)), H.hp[key]
+        H.hp[key] = hp
+        if hp and old and hp < old and H.on[key] then H.Again(key, "damage") end
     end
 
     function H.Tick()
@@ -6931,6 +7018,10 @@ end)();
         if not preview and not next(H.on) and not H.lit then return end
         if not db.hotPreview then wipe(H.on) end
         H.lit = false
+        if not preview then
+            for _, u in ipairs(BuffUnits()) do if H.on[KeyOf(u)] then Hurt(u) end end
+            Settle()
+        end
         for frame, ov in pairs(hooked) do
             local s = H.strips[ov]
             if s then
@@ -6940,9 +7031,13 @@ end)();
                 if amount > 0 and Place(s, preview and "preview" or nil) then
                     s:SetMinMaxValues(0, preview and 5 or UnitHealthMax(unit))
                     s:SetValue(amount)
+                    if not preview then Coming(s, unit, amount) end
                     s:Show()
                     H.lit = true
-                elseif s:IsShown() then s:Hide() end
+                else
+                    s.key = nil
+                    if s:IsShown() then s:Hide() end
+                end
             end
         end
     end
@@ -6967,13 +7062,40 @@ end)();
         end
         table.sort(known)
         return (db.hotPreview and "on" or "off") .. ", healing bonus " .. tostring(H.bonus or "not readable") .. ", health bars ready: " .. n .. ", your spells: " .. (#known > 0 and table.concat(known, ", ") or "none")
-            .. ", cast " .. H.seen.cast .. ", not placed " .. H.seen.lost .. "; last: " .. (#H.recent > 0 and table.concat(H.recent, ", ") or "none"), n > 0
+            .. ", end worked out again: " .. (function()
+                local out = {}
+                for why, times in pairs(H.again) do out[#out + 1] = why .. " " .. times end
+                table.sort(out)
+                return #out > 0 and table.concat(out, ", ") or "never"
+            end)()
+            .. ", after the heal being cast: " .. (H.stacks == true and "yes" or H.stacks or "no amount from the game yet") .. ", cast " .. H.seen.cast .. ", not placed " .. H.seen.lost .. "; last: " .. (#H.recent > 0 and table.concat(H.recent, ", ") or "none"), n > 0
     end
     local ev = CreateFrame("Frame")
     pcall(ev.RegisterEvent, ev, "PLAYER_LOGIN")
     pcall(ev.RegisterEvent, ev, "PLAYER_LOGOUT")
-    for _, e in ipairs({ "PLAYER_EQUIPMENT_CHANGED", "PLAYER_REGEN_ENABLED", "PLAYER_REGEN_DISABLED" }) do pcall(ev.RegisterEvent, ev, e) end
-    ev:SetScript("OnEvent", function(_, event)
+    for _, e in ipairs({ "PLAYER_EQUIPMENT_CHANGED", "PLAYER_REGEN_ENABLED", "PLAYER_REGEN_DISABLED", "UNIT_HEAL_PREDICTION", "UNIT_COMBAT", "UNIT_MAXHEALTH" }) do pcall(ev.RegisterEvent, ev, e) end
+    ev:SetScript("OnEvent", function(_, event, unit, what)
+        if event == "UNIT_COMBAT" or event == "UNIT_MAXHEALTH" then
+            if not next(H.on) then return end
+            unit, what = safe(unit), safe(what)
+            local key = unit and KeyOf(unit)
+            if key and H.on[key] and (event == "UNIT_MAXHEALTH" or what == "WOUND") then H.Again(key, event == "UNIT_MAXHEALTH" and "top health" or "damage") end
+            return
+        end
+        if event == "UNIT_HEAL_PREDICTION" then                         -- right away, so the two never overlap
+            if not next(H.on) then return end
+            unit = safe(unit)
+            local key = unit and KeyOf(unit)
+            if key and H.on[key] then
+                local ok, v = pcall(UnitGetIncomingHeals, unit)
+                v = ok and safe(v)
+                local old = H.came[key]
+                H.came[key] = v or nil
+                if not (v == 0 and (old or 0) == 0) then H.Again(key, "a heal on them") end
+            end
+            try(H.Tick)
+            return
+        end
         if event ~= "PLAYER_LOGOUT" then C_Timer.After(event == "PLAYER_REGEN_DISABLED" and 0 or 0.5, function() try(Bonus) end) end
         if event == "PLAYER_LOGIN" then C_Timer.NewTicker(0.2, function() try(H.Tick) end)
         elseif event == "PLAYER_LOGOUT" and db and H.seen.cast > 0 then db.hotLog = date("%m-%d %H:%M") .. ": " .. H.Report() end    -- saved on every reload
