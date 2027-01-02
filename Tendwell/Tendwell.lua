@@ -6721,6 +6721,9 @@ end)();
 -- A light green strip starts where their health ends. The game hides how much health they have, so Tendwell never asks: the strip
 -- is pinned to the end of the game's own bar and the game puts it in the right place. What runs over the end is cut off.
 -- How much is left is the spell's own description (it has the total and the seconds) and how long ago you cast it, tick by tick.
+-- 2.14.1: healing from gear counts. The description may already have it in; BASE below is what each rank heals with no gear, so if the
+-- description says more than that, it's used as it is, and if not, your healing bonus is added. Checked against Dave's combat logs
+-- (Dec 2026 and Jan 2027): Rejuvenation 32 a tick bare and 48 in healing gear while Regrowth went from 32 to 38.
 -- Who it's on comes from the new buff that shows up on somebody right after your cast, or else the name the game gave for the cast.
 -- Gone early (used up, dispelled, died): the strip goes too. Only your own heals over time.
 -- Debugging: UI.Hots.Report(), in "Test all" and the Debug report.
@@ -6729,7 +6732,33 @@ end)();
     local H = { strips = setmetatable({}, { __mode = "k" }), on = {}, recent = {}, seen = { cast = 0, lost = 0, nobar = 0 } }
     UI.Hots = H
     local SPELLS = { ["Rejuvenation"] = 3, ["Regrowth"] = 3, ["Renew"] = 3, ["Riptide"] = 3, ["Lifebloom"] = 1 }    -- seconds between ticks
+    -- What one tick of each rank heals with no gear, by spell number, and the level the rank is learned at.
+    local BASE, LEARNED = {}, {}
+    local function Ranks(ids, ticks, levels) for i, id in ipairs(ids) do BASE[id], LEARNED[id] = ticks[i], levels[i] end end
+    Ranks({ 774, 1058, 1430, 2090, 2091, 3627, 8910, 9839, 9840, 9841, 25299 }, { 8, 12, 23, 32, 42, 51, 71, 94, 124, 161, 194 }, { 4, 10, 16, 22, 28, 34, 40, 46, 52, 58, 60 })
+    Ranks({ 8936, 8938, 8939, 8940, 8941, 9750, 9856, 9857, 9858 }, { 13, 22, 32, 42, 52, 68, 88, 113, 142 }, { 12, 18, 24, 30, 36, 42, 48, 54, 60 })
+    Ranks({ 139, 6074, 6075, 6076, 6077, 6078, 10927, 10928, 10929, 25315 }, { 9, 15, 25, 32, 41, 54, 74, 102, 134, 166 }, { 8, 14, 20, 26, 32, 38, 44, 50, 56, 60 })
+    local SHARE = { ["Rejuvenation"] = 0.2, ["Regrowth"] = 0.5 / 7, ["Renew"] = 0.2 }       -- of your healing bonus, each tick
     local previewUntil
+
+    -- Your healing bonus. The game can hide it in a fight, so the last one it told us is kept.
+    local function Bonus()
+        local b = GetSpellBonusHealing and safe(GetSpellBonusHealing())
+        if b then H.bonus = b end
+        return H.bonus or 0
+    end
+    -- All of it, gear included, and how we got there.
+    function H.WithGear(spell, id, total, secs)
+        local bonus, base, share = Bonus(), BASE[id], SHARE[spell]
+        if not (base and share) then return total, "from its description" end
+        local ticks = secs / SPELLS[spell]
+        if total > base * ticks + 1 then return total, "gear already in its description" end
+        if bonus <= 0 then return total, "no healing on your gear" end
+        -- an old rank gets less from gear: 5% less for each level past 17 above the one it's learned at, never under a tenth
+        local lost = ((safe(UnitLevel("player")) or 1) - 17 - LEARNED[id]) * 0.05
+        local add = bonus * share * math.max(0.1, math.min(1, 1 - lost)) * ticks
+        return math.floor(total + add + 0.5), "gear added " .. math.floor(add + 0.5)
+    end
 
     local function Note(text)
         H.recent[#H.recent + 1] = date("%H:%M:%S") .. " " .. text
@@ -6817,11 +6846,13 @@ end)();
                 Note(spell .. (total and ": couldn't tell who it's on" or ": no amount in its description (" .. tostring(text and text:sub(1, 90)) .. ")"))
                 return true
             end
+            local gear
+            total, gear = H.WithGear(spell, spellID, total, secs)
             local key = KeyOf(unit)
             H.on[key] = H.on[key] or {}
             local old = H.on[key][spell]
             H.on[key][spell] = { total = total, secs = secs, at = at, gap = SPELLS[spell], id = id or (old and old.id) }
-            Note(spell .. " on " .. UnitLabel(unit) .. ", " .. total .. " over " .. secs .. "s (by " .. how .. ")")
+            Note(spell .. " on " .. UnitLabel(unit) .. ", " .. total .. " over " .. secs .. "s (by " .. how .. ", " .. gear .. ")")
             H.Tick()
             return true
         end
@@ -6929,18 +6960,22 @@ end)();
             local id = C_Spell and C_Spell.GetSpellIDForSpellIdentifier and KnowsSpell(spell) and safe(C_Spell.GetSpellIDForSpellIdentifier(spell))
             if id then
                 local total, secs = H.Parse(C_Spell.GetSpellDescription and safe(C_Spell.GetSpellDescription(id)) or "")
-                known[#known + 1] = spell .. " " .. (total and (total .. " over " .. secs .. "s") or "amount not readable")
+                local all, gear = total, ""
+                if total then all, gear = H.WithGear(spell, id, total, secs) end
+                known[#known + 1] = spell .. " " .. (total and (all .. " over " .. secs .. "s (" .. gear .. ")") or "amount not readable")
             end
         end
         table.sort(known)
-        return (db.hotPreview and "on" or "off") .. ", health bars ready: " .. n .. ", your spells: " .. (#known > 0 and table.concat(known, ", ") or "none")
+        return (db.hotPreview and "on" or "off") .. ", healing bonus " .. tostring(H.bonus or "not readable") .. ", health bars ready: " .. n .. ", your spells: " .. (#known > 0 and table.concat(known, ", ") or "none")
             .. ", cast " .. H.seen.cast .. ", not placed " .. H.seen.lost .. "; last: " .. (#H.recent > 0 and table.concat(H.recent, ", ") or "none"), n > 0
     end
     local ev = CreateFrame("Frame")
     pcall(ev.RegisterEvent, ev, "PLAYER_LOGIN")
     pcall(ev.RegisterEvent, ev, "PLAYER_LOGOUT")
+    for _, e in ipairs({ "PLAYER_EQUIPMENT_CHANGED", "PLAYER_REGEN_ENABLED", "PLAYER_REGEN_DISABLED" }) do pcall(ev.RegisterEvent, ev, e) end
     ev:SetScript("OnEvent", function(_, event)
+        if event ~= "PLAYER_LOGOUT" then C_Timer.After(event == "PLAYER_REGEN_DISABLED" and 0 or 0.5, function() try(Bonus) end) end
         if event == "PLAYER_LOGIN" then C_Timer.NewTicker(0.2, function() try(H.Tick) end)
-        elseif db and H.seen.cast > 0 then db.hotLog = date("%m-%d %H:%M") .. ": " .. H.Report() end    -- saved on every reload
+        elseif event == "PLAYER_LOGOUT" and db and H.seen.cast > 0 then db.hotLog = date("%m-%d %H:%M") .. ": " .. H.Report() end    -- saved on every reload
     end)
 end)()
