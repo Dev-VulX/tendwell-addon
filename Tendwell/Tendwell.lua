@@ -6723,7 +6723,7 @@ end)();
 -- How much is left is the spell's own description (it has the total and the seconds) and how long ago you cast it, tick by tick.
 -- 2.14.1: healing from gear counts. The description may already have it in; BASE below is what each rank heals with no gear, so if the
 -- description says more than that, it's used as it is, and if not, your healing bonus is added. Checked against Dave's combat logs
--- (Dec 2026 and Jan 2027): Rejuvenation 32 a tick bare and 48 in healing gear while Regrowth went from 32 to 38.
+-- (Dec 2026 and Jan 2027): Rejuvenation 32 a tick bare and 48 with Rallying Cry of the Dragonslayer (80 healing), Regrowth 32 and 38.
 -- Who it's on comes from the new buff that shows up on somebody right after your cast, or else the name the game gave for the cast.
 -- Gone early (used up, dispelled, died): the strip goes too. Only your own heals over time.
 -- Debugging: UI.Hots.Report(), in "Test all" and the Debug report.
