@@ -1511,7 +1511,7 @@ UI.lastLook:SetScript("OnEvent", function()
     if not (R and R.Note and IsInGroup()) then return end
     local ok, lit = pcall(UI.LitNow)
     pcall(R.Note, "Tendwell", "lit around party portraits at reload: " .. (ok and #lit or ("couldn't look, " .. tostring(lit)))
-        .. ", you fighting: " .. tostring(safe(UnitAffectingCombat("player"))))
+        .. ", you fighting: " .. tostring(safe(UnitAffectingCombat("player"))) .. ", low health rings put out after a fight: " .. (UI.calmedRings or 0))
     for _, line in ipairs(ok and lit or {}) do pcall(R.Note, "Tendwell", "  lit: " .. line) end
 end)
 
@@ -2285,13 +2285,23 @@ local function UpdateVitals()
             local h, m = live and safe(UnitHealth(unit)), live and safe(UnitHealthMax(unit))
             local known = h and m and m > 0
             local fine = known and h / m * 100 >= db.lowHealthPct
-            if live and hpCurve and not fine then
+            -- 2.13.4: this is the one that kept Eclaire red with nobody fighting. Her health stays hidden from add-ons after a fight
+            -- too, so the ring was left on with only the game's hidden color to keep it dark, and that isn't dependable (the reload
+            -- records of Jan 1, 2027 name this ring, twice, with her near full health). So with neither of you fighting, it only
+            -- comes on for a health number Tendwell can actually read.
+            local calm = not known and not safe(UnitAffectingCombat("player")) and not (unit and safe(UnitAffectingCombat(unit)))
+            if live and hpCurve and not fine and not calm then
                 shown = pcall(function()
                     local col = UnitHealthPercent(unit, false, hpCurve)
                     ov.lowhp.tex:SetVertexColor(col:GetRGBA())
                 end)
             end
-            if shown then ShowAnim(ov.lowhp) else HideAnim(ov.lowhp) end
+            if shown then ShowAnim(ov.lowhp)
+            else
+                if calm and ov.lowhp:IsShown() then UI.calmedRings = (UI.calmedRings or 0) + 1 end
+                HideAnim(ov.lowhp)
+                ov.lowhp.tex:SetVertexColor(1, 0, 0, 0)         -- and see-through, so nothing is left of the hidden color
+            end
             if unit and known then try(UI.NoteRing, "low health", unit, shown) end
         end
         -- low mana icon
